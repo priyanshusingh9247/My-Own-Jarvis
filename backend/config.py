@@ -32,6 +32,7 @@ class JarvisSettings:
     clap_ratio_threshold: float = 5.0
     location_label: str = "Local Station"
     owner_name: str = "Priyanshu"
+    hud_theme: str = "cyan"
     voice_lock_enabled: bool = True
     voice_threshold: float = 0.48
     server_host: str = "127.0.0.1"
@@ -52,6 +53,8 @@ def load_settings() -> JarvisSettings:
     env_host = os.environ.get("OLLAMA_HOST")
     if env_host:
         defaults.ollama_host = env_host
+    if defaults.hud_theme not in {"cyan", "cyber", "wildhouse", "canyon", "northfall", "emerald"}:
+        defaults.hud_theme = "cyan"
     return defaults
 
 

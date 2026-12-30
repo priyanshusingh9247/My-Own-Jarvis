@@ -19,6 +19,15 @@ const GESTURE_COOLDOWN_MS = 1100;
 const PINCH_ENGAGE_RATIO = 0.42;
 const PINCH_RELEASE_RATIO = 0.55;
 
+const VISION_THEME_COLORS = {
+  cyan: { primary: '#22e3ff', accent: '#ffae38' },
+  cyber: { primary: '#007ba7', accent: '#ff2d95' },
+  wildhouse: { primary: '#dde6da', accent: '#ff2e8a' },
+  canyon: { primary: '#eadbc8', accent: '#19d3c5' },
+  northfall: { primary: '#dce7f0', accent: '#ffd21f' },
+  emerald: { primary: '#2aff9d', accent: '#22e3ff' },
+};
+
 function clamp01(v) {
   return Math.max(0, Math.min(1, v));
 }
@@ -1429,7 +1438,7 @@ export class HolodeskVision {
         if (!prevPt || Math.hypot(pt.x - prevPt.x, pt.y - prevPt.y) >= 4.0) {
           this.sigilStroke.push(pt);
         }
-        drawSigilStroke(this.ctx, this.sigilStroke, '#22e3ff');
+        drawSigilStroke(this.ctx, this.sigilStroke, (VISION_THEME_COLORS[this.holoTheme] || VISION_THEME_COLORS.cyan).primary);
         this._emitStatus('SIGIL DRAW', `SKETCHING (${this.sigilStroke.length} PTS)`, info0.fingers);
         return;
       }
@@ -1862,23 +1871,25 @@ export class HolodeskVision {
   }
 
   _drawHoldRing(x, y, progress, label) {
+    const pal = VISION_THEME_COLORS[this.holoTheme] || VISION_THEME_COLORS.cyan;
     const ctx = this.ctx;
     ctx.save();
     ctx.lineWidth = 4;
-    ctx.strokeStyle = 'rgba(255, 174, 56, 0.92)';
+    ctx.strokeStyle = pal.accent;
     ctx.shadowBlur = 14;
-    ctx.shadowColor = '#ffae38';
+    ctx.shadowColor = pal.accent;
     ctx.beginPath();
     ctx.arc(x, y, 42, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * progress);
     ctx.stroke();
     ctx.font = '600 11px Menlo, monospace';
-    ctx.fillStyle = '#ffae38';
+    ctx.fillStyle = pal.accent;
     ctx.textAlign = 'center';
     ctx.fillText(label, x, y - 52);
     ctx.restore();
   }
 
   _drawHand(lm, info, w, h) {
+    const pal = VISION_THEME_COLORS[this.holoTheme] || VISION_THEME_COLORS.cyan;
     const ctx = this.ctx;
     const pt = (p) => ({ x: (1 - p.x) * w, y: p.y * h });
 
@@ -1919,9 +1930,9 @@ export class HolodeskVision {
     }
 
     ctx.lineWidth = 2;
-    ctx.strokeStyle = info.activePinch ? 'rgba(255, 174, 56, 0.9)' : 'rgba(34, 227, 255, 0.85)';
+    ctx.strokeStyle = info.activePinch ? pal.accent : pal.primary;
     ctx.shadowBlur = 10;
-    ctx.shadowColor = info.activePinch ? '#ffae38' : '#22e3ff';
+    ctx.shadowColor = info.activePinch ? pal.accent : pal.primary;
 
     for (const [a, b] of HAND_CONNECTIONS) {
       const pa = pt(lm[a]);
@@ -1936,7 +1947,7 @@ export class HolodeskVision {
     if (info.activePinch) {
       const thumb = pt(lm[4]);
       const target = pt(lm[pinchTipMap[info.activePinch]]);
-      ctx.strokeStyle = '#ffae38';
+      ctx.strokeStyle = pal.accent;
       ctx.lineWidth = 3.5;
       ctx.beginPath();
       ctx.moveTo(thumb.x, thumb.y);
@@ -1953,12 +1964,12 @@ export class HolodeskVision {
       const fIdx = tipToFingerIdx[i];
       if (fIdx !== undefined) {
         const up = info.fingers[fIdx] === 1;
-        ctx.fillStyle = up ? '#ffffff' : '#ffae38';
+        ctx.fillStyle = up ? '#ffffff' : pal.accent;
         ctx.beginPath();
         ctx.arc(p.x, p.y, up ? 5.5 : 3.5, 0, Math.PI * 2);
         ctx.fill();
       } else {
-        ctx.fillStyle = '#22e3ff';
+        ctx.fillStyle = pal.primary;
         ctx.beginPath();
         ctx.arc(p.x, p.y, 2.7, 0, Math.PI * 2);
         ctx.fill();

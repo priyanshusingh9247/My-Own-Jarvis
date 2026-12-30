@@ -16,8 +16,10 @@ import httpx
 
 from backend.app_context import AllAppsContextEngine
 from backend.config import ROOT_DIR, JarvisSettings, save_settings
+from backend.earth_intel import CITY_GAZETTEER, EarthIntelEngine
 from backend.mac_input import MacInputController
 from backend.memory import HybridMemoryEngine
+from backend.productivity import ProductivityEngine, format_duration_hms, parse_duration_seconds, safe_eval_math
 from backend.security import validate_external_url, validate_mailto_fields, validate_terminal_command
 from backend.telemetry import _active_app, collect_telemetry, get_target_external_app, is_self_app
 from backend.vision_llm import VisionAssistant, _focus_problem_text, ensure_ollama_running
@@ -47,8 +49,8 @@ TOOLS_SCHEMA = [
                 "properties": {
                     "mode": {
                         "type": "string",
-                        "enum": ["main", "holodesk", "overlay", "island", "standby"],
-                        "description": "Switch between main circular HUD, Holodesk, All-Apps floating overlay, Top Notch Dynamic Island pill, or standby sleep screen.",
+                        "enum": ["main", "holodesk", "earth", "overlay", "island", "standby"],
+                        "description": "Switch between main circular HUD, Holodesk, interactive Earth Command Center, All-Apps floating overlay, Top Notch Dynamic Island pill, or standby sleep screen.",
                     },
                     "model_id": {
                         "type": "string",
@@ -60,7 +62,7 @@ TOOLS_SCHEMA = [
                     "scan": {"type": "boolean"},
                     "axes": {"type": "boolean"},
                     "auto_rotate": {"type": "boolean"},
-                    "theme": {"type": "string", "enum": ["cyan", "gold", "emerald"]},
+                    "theme": {"type": "string", "enum": ["cyan", "cyber", "wildhouse", "canyon", "northfall", "emerald"]},
                     "camera_preset": {"type": "string", "enum": ["iso", "top", "front", "side"]},
                     "spatial": {"type": "boolean"},
                     "sigil_draw": {"type": "boolean"},
@@ -286,6 +288,47 @@ TOOLS_SCHEMA = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "earth_control",
+            "description": "Control Jarvis interactive Earth & Global OSINT Command Center: show Earth, toggle satellite/blueprint layers, fly to cities, inspect live earthquakes, aviation flights, ISS/satellites, and regional weather.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["show_earth", "satellite_view", "blueprint_view", "fly_to", "zoom_in", "zoom_out", "earthquakes", "flights", "satellites", "weather"],
+                    },
+                    "location": {"type": "string", "description": "Optional city, state, or country name (e.g. 'New York', 'Pune', 'Tokyo')."},
+                },
+                "required": ["action"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "productivity_action",
+            "description": "Execute real-life productivity tasks: timers/Pomodoro, daily briefing, creating Apple Reminders/Calendar events/Notes, reading clipboard, searching ArXiv ML papers, converting currencies/crypto, computing math, or starting workspace routines.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["start_timer", "cancel_timer", "list_timers", "briefing", "create_reminder", "create_event", "create_note", "read_clipboard", "search_arxiv", "convert_currency", "routine", "calculate"],
+                    },
+                    "title": {"type": "string"},
+                    "query": {"type": "string"},
+                    "minutes": {"type": "integer"},
+                    "amount": {"type": "number"},
+                    "from_cur": {"type": "string"},
+                    "to_cur": {"type": "string"},
+                },
+                "required": ["action"],
+            },
+        },
+    },
 ]
 
 _BLOCKED_CMD_PATTERNS = (
@@ -411,12 +454,13 @@ _INTERNAL_OPEN_KEYWORDS = frozenset(
     {
         "holodesk", "holo desk", "overlay", "notch", "island", "spatial", "sigil",
         "camera", "webcam", "mic", "microphone", "mike", "armor", "armour", "suit", "helmet",
-        "reactor", "engine", "drone", "globe", "dna", "topology", "transformer",
-        "arcane", "portal", "mandala", "palm", "plam", "shield", "shields", "sheild",
-        "harp", "laser", "neuro", "brain", "mri", "particles", "sword", "swords",
-        "mail", "email", "gesture", "gestures", "har app", "sab app", "sare app",
-        "saare app", "all apps", "main hud", "hud", "spin", "rotation", "scan",
-        "wireframe", "explode", "axes", "mode", "sleep", "standby", "theme", "job", "print",
+        "reactor", "engine", "drone", "globe", "earth", "satellite", "earthquake", "earthquakes",
+        "flights", "dna", "topology", "transformer", "arcane", "portal", "mandala",
+        "palm", "plam", "shield", "shields", "sheild", "harp", "laser", "neuro", "brain", "mri",
+        "particles", "sword", "swords", "mail", "email", "gesture", "gestures",
+        "har app", "sab app", "sare app", "saare app", "all apps", "main hud", "hud",
+        "spin", "rotation", "scan", "wireframe", "explode", "axes", "mode", "sleep", "standby",
+        "theme", "job", "print", "timer", "pomodoro", "alarm", "briefing", "routine", "arxiv",
     }
 )
 
@@ -639,6 +683,8 @@ class JarvisAgent:
         vision: VisionAssistant | None = None,
         mic_controller: Any = None,
         app_context: AllAppsContextEngine | None = None,
+        earth: EarthIntelEngine | None = None,
+        productivity: ProductivityEngine | None = None,
     ) -> None:
         self.settings = settings
         self.hud_callback = hud_callback
@@ -646,6 +692,8 @@ class JarvisAgent:
         self.vision = vision or VisionAssistant(ollama_host=settings.ollama_host, text_model=settings.ollama_model)
         self.mic_controller = mic_controller
         self.app_context = app_context or AllAppsContextEngine()
+        self.earth = earth or EarthIntelEngine()
+        self.productivity = productivity or ProductivityEngine()
         self.mac = MacInputController()
         self.history: list[dict[str, Any]] = []
         self._pending_print: str | None = None
@@ -1028,14 +1076,46 @@ class JarvisAgent:
             await self.hud_callback({"type": "hud_command", "auto_rotate": True})
             return {"reply": "Hologram auto-rotation resumed, sir.", "action": "spin:on"}
 
-        for theme_key, aliases in {
-            "gold": ("gold theme", "iron man theme", "red gold", "crimson theme", "सुनहरा"),
-            "emerald": ("emerald theme", "green theme", "हरा थीम"),
-            "cyan": ("cyan theme", "blue theme", "default theme", "नीला थीम"),
-        }.items():
-            if any(a in cleaned for a in aliases):
-                await self.hud_callback({"type": "hud_command", "mode": "holodesk", "theme": theme_key})
-                return {"reply": f"Switching Holodesk optics to {theme_key} spectrum, sir.", "action": f"theme:{theme_key}"}
+        has_theme_word = any(w in cleaned for w in ("theme", "palette", "color", "colour", "thiim", "थीम", "रंग"))
+        theme_specs = {
+            "cyber": (
+                ("cyber theme", "cyber rose", "neon rose", "human next", "jet black theme", "cerulean", "black blue pink"),
+                ("cyber", "rose", "cerulean"),
+                "Cyber Rose (Jet Black, Cerulean Blue & Neon Rose)",
+            ),
+            "wildhouse": (
+                ("wildhouse theme", "wildhouse", "forest green", "soft sage", "hot pink theme", "forest sage pink"),
+                ("wild", "forest", "sage", "hot pink", "pink"),
+                "Wildhouse (Forest Green, Soft Sage & Hot Pink)",
+            ),
+            "canyon": (
+                ("canyon theme", "siq theme", "siq canyon", "deep cocoa", "warm sand", "bright turquoise", "cocoa sand turquoise"),
+                ("canyon", "siq", "cocoa", "sand", "turquoise"),
+                "Siq Canyon (Deep Cocoa, Warm Sand & Bright Turquoise)",
+            ),
+            "northfall": (
+                ("northfall theme", "northfall", "storm gray", "storm grey", "pale sky", "sun yellow"),
+                ("north", "storm", "pale sky", "yellow"),
+                "Northfall (Storm Gray, Pale Sky & Sun Yellow)",
+            ),
+            "emerald": (
+                ("emerald theme", "green theme", "हरा थीम"),
+                ("emerald", "green", "matrix"),
+                "Emerald Matrix",
+            ),
+            "cyan": (
+                ("cyan theme", "blue theme", "default theme", "stark theme", "नीला थीम"),
+                ("cyan", "stark", "default", "blue"),
+                "Classic Stark Cyan",
+            ),
+        }
+        for theme_key, (aliases, short_aliases, label) in theme_specs.items():
+            if any(a in cleaned for a in aliases) or (has_theme_word and any(s in cleaned for s in short_aliases)):
+                cmd_th: dict[str, Any] = {"type": "hud_command", "theme": theme_key}
+                if "holodesk" in cleaned:
+                    cmd_th["mode"] = "holodesk"
+                await self.hud_callback(cmd_th)
+                return {"reply": f"Switching interface palette to {label}, sir.", "action": f"theme:{theme_key}"}
 
         for view_key, view_aliases in {
             "iso": ("iso view", "isometric view", "3d angle"),
@@ -1178,6 +1258,160 @@ class JarvisAgent:
                 "action": "screenshot",
             }
 
+        # Interactive Earth Command Center fast-paths (preserving "globe" for Holodesk 3D wireframe globe)
+        if "globe" not in cleaned:
+            if any(p in cleaned for p in ("earthquake", "earthquakes", "seismic", "quakes here", "bhukamp", "भूकंप")):
+                place_q = None
+                m_loc = re.search(r"\b(?:in|near|around|at)\s+([a-z\s]{3,32})$", cleaned)
+                if m_loc and not any(w in m_loc.group(1) for w in ("this area", "here", "area", "zone", "region")):
+                    place_q = m_loc.group(1).strip()
+                res = await self._execute_tool("earth_control", {"action": "earthquakes", "location": place_q or ""})
+                return {"reply": res.get("reply", "Earthquake layer updated, sir."), "tools": ["earth_control"], "action": "earth:quakes"}
+
+            if any(p in cleaned for p in ("live flight", "live flights", "track flights", "show flights", "air traffic", "flights here", "planes overhead")):
+                res = await self._execute_tool("earth_control", {"action": "flights"})
+                return {"reply": res.get("reply", "Live aviation telemetry displayed, sir."), "tools": ["earth_control"], "action": "earth:flights"}
+
+            if any(p in cleaned for p in ("where is the iss", "where is iss", "track satellites", "show satellites", "orbiting satellites")):
+                res = await self._execute_tool("earth_control", {"action": "satellites"})
+                return {"reply": res.get("reply", "Orbital constellation overlay updated, sir."), "tools": ["earth_control"], "action": "earth:satellites"}
+
+            if any(
+                p in cleaned
+                for p in (
+                    "satellite view",
+                    "change the satellite",
+                    "change to satellite",
+                    "switch to satellite",
+                    "enable satellite",
+                    "true color map",
+                )
+            ):
+                self.earth.update_viewport({"layer_mode": "satellite"})
+                await self.hud_callback({"type": "hud_command", "mode": "earth", "earth_layer": "satellite"})
+                return {"reply": "The satellite view is now active, sir.", "action": "earth:satellite"}
+
+            if any(
+                p in cleaned
+                for p in (
+                    "blueprint view",
+                    "vector view",
+                    "switch to blueprint",
+                    "holo earth",
+                    "blueprint mode",
+                )
+            ):
+                self.earth.update_viewport({"layer_mode": "blueprint"})
+                await self.hud_callback({"type": "hud_command", "mode": "earth", "earth_layer": "blueprint"})
+                return {"reply": "Tactical blueprint projection restored, sir.", "action": "earth:blueprint"}
+
+            if re.search(r"\b(?:show\s+(?:me\s+)?(?:the\s+)?earth|open\s+earth|earth\s+view|earth\s+mode|planet\s+earth|duniya\s+dikhao|prithvi\s+dikhao|earth\s+dikhao)\b", cleaned):
+                await self.hud_callback({"type": "hud_command", "mode": "earth"})
+                return {
+                    "reply": "I've put the Earth on your display, sir. You can spin, zoom, or inspect live satellites, aviation, and earthquakes.",
+                    "action": "mode:earth",
+                }
+
+            m_fly = re.match(r"^(?:fly to|zoom into|zoom in on|focus on|go to earth|pan to)\s+(.+)$", cleaned)
+            if m_fly:
+                res = await self._execute_tool("earth_control", {"action": "fly_to", "location": m_fly.group(1).strip()})
+                if res.get("ok"):
+                    return {"reply": res.get("reply", "Repositioning Earth view, sir."), "tools": ["earth_control"], "action": "earth:fly_to"}
+
+            if cleaned in ("zoom in earth", "earth zoom in", "zoom in closer") or cleaned == "zoom in":
+                await self.hud_callback({"type": "hud_command", "mode": "earth", "earth_zoom": 0.45})
+                return {"reply": "Zooming in, sir.", "action": "earth:zoom_in"}
+
+            if cleaned in ("zoom out earth", "earth zoom out", "pull back earth") or cleaned == "zoom out":
+                await self.hud_callback({"type": "hud_command", "mode": "earth", "earth_zoom": 2.2})
+                return {"reply": "Zooming out to orbital overview, sir.", "action": "earth:zoom_out"}
+
+        # Real-Life Productivity fast-paths (Timers/Pomodoro, Morning Briefing, ArXiv, Reminders, FX, Routines)
+        if any(
+            p in cleaned
+            for p in ("daily briefing", "morning briefing", "aaj ka plan", "aaj ka schedule batao", "brief me", "my day summary")
+        ):
+            res = await self._run_productivity_routine("briefing")
+            return {"reply": res["reply"], "tools": ["productivity_action"], "action": "productivity:briefing"}
+
+        if any(p in cleaned for p in ("cancel timer", "stop timer", "clear timers", "timer band", "alarm band")):
+            out = self.productivity.cancel_timer("all")
+            await self.hud_callback({"type": "timers_update", "timers": out["timers"]})
+            return {"reply": "All active timers cleared, sir.", "action": "timer:cancel"}
+
+        if any(p in cleaned for p in ("list timers", "active timers", "timer status", "kitna time bacha", "time remaining")):
+            tms = self.productivity.list_timers()
+            if not tms:
+                return {"reply": "You have no active timers right now, sir.", "action": "timer:list"}
+            desc = ", ".join(f"{t['label']} ({t['remaining_text']})" for t in tms[:3])
+            return {"reply": f"Active timers: {desc}, sir.", "action": "timer:list"}
+
+        if (
+            re.search(r"\b(?:start|set|begin|create|lagao)\b.*\b(?:timer|pomodoro|countdown)\b", cleaned)
+            or re.search(r"\b(?:pomodoro|focus timer)\b", cleaned)
+            or re.search(r"\b(?:timer lagao|minute ka timer|min ka timer)\b", cleaned)
+        ):
+            secs = parse_duration_seconds(cleaned) or (1500 if "pomodoro" in cleaned or "focus" in cleaned else 300)
+            kind = "pomodoro" if ("pomodoro" in cleaned or "focus" in cleaned) else "timer"
+            lbl = "Pomodoro Focus" if kind == "pomodoro" else "Countdown Timer"
+            m_lbl = re.search(r"\b(?:for|on)\s+([a-z0-9 ]{3,28})$", re.sub(r"\d+\s*(?:hours?|hrs?|minutes?|mins?|min|seconds?|secs?)", "", cleaned).strip())
+            if m_lbl and m_lbl.group(1).strip() not in ("me", "timer", "pomodoro"):
+                lbl = m_lbl.group(1).strip().title()
+            tm = self.productivity.start_timer(secs, label=lbl, kind=kind)
+            await self.hud_callback({"type": "timers_update", "timers": self.productivity.list_timers()})
+            return {"reply": f"Started {tm['label']} for {format_duration_hms(secs)}, sir.", "action": "timer:start"}
+
+        m_rem = re.match(r"^(?:remind me|add reminder|add a reminder|set reminder)\s+(?:to\s+)?(.+)$", text.strip(), re.IGNORECASE)
+        if m_rem:
+            rem_raw = m_rem.group(1).strip()
+            due_mins = None
+            m_in = re.match(r"^(?:in\s+(\d+)\s*(minutes?|mins?|min|hours?|hrs?|hr)\s+(?:to\s+)?)(.+)$", rem_raw, re.IGNORECASE)
+            if m_in:
+                n_val = int(m_in.group(1))
+                due_mins = n_val * 60 if m_in.group(2).lower().startswith("h") else n_val
+                rem_raw = m_in.group(3).strip()
+            else:
+                due_sec = parse_duration_seconds(rem_raw)
+                if due_sec:
+                    due_mins = max(1, due_sec // 60)
+            res = await self._execute_tool("productivity_action", {"action": "create_reminder", "title": rem_raw, "minutes": due_mins})
+            return {"reply": res.get("reply", "Reminder saved to Apple Reminders, sir."), "tools": ["productivity_action"], "action": "productivity:reminder"}
+
+        m_note = re.match(r"^(?:take a note|create note|create a note|save note|write note)\s*(?::|about|titled)?\s*(.+)$", text.strip(), re.IGNORECASE)
+        if m_note:
+            note_txt = m_note.group(1).strip()
+            res = await self._execute_tool("productivity_action", {"action": "create_note", "title": note_txt[:48], "query": note_txt})
+            return {"reply": res.get("reply", "Note saved to Apple Notes, sir."), "tools": ["productivity_action"], "action": "productivity:note"}
+
+        m_arxiv = re.match(r"^(?:search arxiv|arxiv papers?|find papers?|latest ai papers?|research papers?)\s*(?:on|about|for)?\s+(.+)$", cleaned)
+        if m_arxiv:
+            res = await self._execute_tool("productivity_action", {"action": "search_arxiv", "query": m_arxiv.group(1).strip()})
+            return {"reply": res.get("reply", "Fetched latest ArXiv papers, sir."), "tools": ["productivity_action"], "action": "productivity:arxiv"}
+
+        m_fx = re.search(r"\b(?:convert\s+)?(\d+(?:\.\d+)?)\s*(usd|inr|eur|gbp|jpy|cad|aud|btc|eth|sol)\s+(?:to|in|into)\s+(usd|inr|eur|gbp|jpy|cad|aud)\b", cleaned)
+        if m_fx:
+            amt = float(m_fx.group(1))
+            res = await self._execute_tool("productivity_action", {"action": "convert_currency", "amount": amt, "from_cur": m_fx.group(2), "to_cur": m_fx.group(3)})
+            return {"reply": res.get("reply", "Conversion ready, sir."), "tools": ["productivity_action"], "action": "productivity:fx"}
+
+        if any(p in cleaned for p in ("coding mode", "start coding", "dev mode", "study mode", "start study", "research mode", "earth watch mode")):
+            rtn = "coding" if ("coding" in cleaned or "dev" in cleaned) else "earth_watch" if "earth" in cleaned else "study"
+            res = await self._run_productivity_routine(rtn)
+            return {"reply": res["reply"], "tools": ["productivity_action"], "action": f"routine:{rtn}"}
+
+        if any(p in cleaned for p in ("whats in my clipboard", "what is in my clipboard", "read clipboard")):
+            clip = self.productivity.read_clipboard()
+            if not clip:
+                return {"reply": "Your clipboard is currently empty, sir.", "action": "clipboard:empty"}
+            return {"reply": f"Your clipboard currently holds: {clip[:220]}", "action": "clipboard:read"}
+
+        math_m = re.match(r"^(?:calculate|compute|what is)\s+([0-9+\-*/().%\s^×÷]+)[?!.]*$", text.strip().lower())
+        if math_m:
+            ans = safe_eval_math(math_m.group(1))
+            if ans is not None:
+                pretty = int(ans) if ans == int(ans) else round(ans, 4)
+                return {"reply": f"The result is {pretty}, sir.", "action": "math:eval"}
+
         for model_key, aliases in {
             "armor": ("particle armor", "point cloud", "armor", "armour"),
             "harp": ("laser harp", "pinch string", "pinch strings", "harp", "music strings"),
@@ -1306,10 +1540,16 @@ class JarvisAgent:
         except Exception:
             pass
 
+        clip_block = ""
+        if "clipboard" in user_text.lower():
+            clip_txt = self.productivity.read_clipboard()
+            if clip_txt:
+                clip_block = f"\n\n[Active Clipboard Text:\n{clip_txt[:1500]}]"
+
         messages: list[dict[str, Any]] = [
             {
                 "role": "system",
-                "content": f"{SYSTEM_PROMPT}\n\n[Language Instruction: {lang_hint}]{memory_block}{apps_block}",
+                "content": f"{SYSTEM_PROMPT}\n\n[Language Instruction: {lang_hint}]{memory_block}{apps_block}{clip_block}",
             },
             *self.history[-8:],
             {"role": "user", "content": user_text},
@@ -1542,7 +1782,184 @@ class JarvisAgent:
                 str(args.get("body", "")).strip(),
             )
 
+        if name == "earth_control":
+            return await self._handle_earth_tool(args)
+
+        if name == "productivity_action":
+            return await self._handle_productivity_tool(args)
+
         return {"ok": False, "error": f"Unknown tool: {name}"}
+
+    async def _handle_earth_tool(self, args: dict[str, Any]) -> dict[str, Any]:
+        action = str(args.get("action", "show_earth")).strip().lower()
+        location = str(args.get("location", "") or "").strip()
+        if location:
+            place = await self.earth.resolve_place(location)
+            if not place:
+                return {"ok": False, "reply": f"I could not locate {location} on planetary coordinates, sir."}
+            self.earth.update_viewport({"lat": place["lat"], "lon": place["lon"], "altitude_km": float(place.get("alt") or 1600), "region": f"{place['name']}, {place['country']}".strip(", ")})
+            await self.hud_callback({"type": "hud_command", "mode": "earth", "earth_focus": place})
+
+        vp = self.earth.viewport
+        if action == "show_earth":
+            await self.hud_callback({"type": "hud_command", "mode": "earth"})
+            return {"ok": True, "reply": "I've put the Earth on your display, sir. You can spin or zoom into it as you like."}
+        if action == "satellite_view":
+            self.earth.update_viewport({"layer_mode": "satellite"})
+            await self.hud_callback({"type": "hud_command", "mode": "earth", "earth_layer": "satellite"})
+            return {"ok": True, "reply": "The satellite view is now active, sir."}
+        if action == "blueprint_view":
+            self.earth.update_viewport({"layer_mode": "blueprint"})
+            await self.hud_callback({"type": "hud_command", "mode": "earth", "earth_layer": "blueprint"})
+            return {"ok": True, "reply": "Tactical blueprint view restored, sir."}
+        if action == "fly_to" and location:
+            w = await self.earth.get_weather_and_region(vp.lat, vp.lon)
+            temp_s = f" Currently {w['temp_c']}°C and {w['desc']}." if w.get("temp_c") is not None else ""
+            return {"ok": True, "reply": f"Centering Earth view on {w.get('region') or location}, {w.get('country', '')}.{temp_s}", "weather": w}
+        if action == "zoom_in":
+            await self.hud_callback({"type": "hud_command", "mode": "earth", "earth_zoom": 0.45})
+            return {"ok": True, "reply": "Zooming in, sir."}
+        if action == "zoom_out":
+            await self.hud_callback({"type": "hud_command", "mode": "earth", "earth_zoom": 2.2})
+            return {"ok": True, "reply": "Pulling back to orbital view, sir."}
+        if action == "earthquakes":
+            self.earth.update_viewport({"show_quakes": True})
+            await self.hud_callback({"type": "hud_command", "mode": "earth", "earth_quakes": True})
+            q_res = await self.earth.get_quakes(lat=vp.lat, lon=vp.lon, radius_km=min(1200.0, max(250.0, vp.radius_km)))
+            cnt = int(q_res.get("area_count") or 0)
+            if cnt == 0:
+                return {"ok": True, "area_count": 0, "reply": "There have been no recent earthquakes in this area, sir."}
+            top = q_res["area_quakes"][0]
+            return {
+                "ok": True,
+                "area_count": cnt,
+                "quakes": q_res["area_quakes"][:5],
+                "reply": f"Detected {cnt} recent earthquakes in this area, sir. Strongest was magnitude {top['mag']} near {top['place']}.",
+            }
+        if action == "flights":
+            self.earth.update_viewport({"show_flights": True})
+            await self.hud_callback({"type": "hud_command", "mode": "earth", "earth_flights": True})
+            f_res = await self.earth.get_flights(lat=vp.lat, lon=vp.lon, span_deg=10.0)
+            cnt = int(f_res.get("count") or 0)
+            if cnt == 0:
+                return {"ok": True, "count": 0, "reply": "Flight tracking overlay is active, sir, with no live aircraft currently reporting in this box."}
+            sample = ", ".join(f"{fl['callsign']} at {fl['alt_m']} meters" for fl in f_res["flights"][:2])
+            return {"ok": True, "count": cnt, "reply": f"Tracking {cnt} live aircraft near {vp.region}, sir, including {sample}."}
+        if action == "satellites":
+            self.earth.update_viewport({"show_sats": True})
+            await self.hud_callback({"type": "hud_command", "mode": "earth", "earth_sats": True})
+            s_res = await self.earth.get_satellites()
+            iss = next((s for s in s_res.get("satellites", []) if "ISS" in s["name"]), None)
+            iss_txt = f" International Space Station is at {iss['lat']:.1f} latitude, {iss['lon']:.1f} longitude, altitude {iss['alt_km']} kilometers." if iss else ""
+            return {"ok": True, "satellites": s_res.get("satellites", []), "reply": f"Orbital satellite telemetry is active, sir.{iss_txt}"}
+        if action == "weather":
+            w = await self.earth.get_weather_and_region(vp.lat, vp.lon)
+            return {
+                "ok": True,
+                "weather": w,
+                "reply": f"{w.get('region', 'Current area')}: {w.get('temp_c', '--')}°C, {w.get('desc', '')}, humidity {w.get('humidity', '--')} percent, wind {w.get('wind_kmh', '--')} kilometers per hour, sir.",
+            }
+        return {"ok": False, "error": f"Unsupported earth action: {action}"}
+
+    async def _handle_productivity_tool(self, args: dict[str, Any]) -> dict[str, Any]:
+        act = str(args.get("action", "")).strip().lower()
+        if act == "start_timer":
+            mins = int(args.get("minutes") or 5)
+            lbl = str(args.get("title") or "Focus Timer")
+            tm = self.productivity.start_timer(mins * 60, label=lbl, kind="pomodoro" if "focus" in lbl.lower() else "timer")
+            await self.hud_callback({"type": "timers_update", "timers": self.productivity.list_timers()})
+            return {"ok": True, "timer": tm, "reply": f"Started {tm['label']} for {tm['remaining_text']}, sir."}
+        if act == "cancel_timer":
+            out = self.productivity.cancel_timer(str(args.get("title") or "all"))
+            await self.hud_callback({"type": "timers_update", "timers": out["timers"]})
+            return {"ok": True, "reply": "Timers cancelled, sir."}
+        if act == "list_timers":
+            tms = self.productivity.list_timers()
+            return {"ok": True, "timers": tms, "reply": f"Active timers: {len(tms)}." if tms else "No active timers right now, sir."}
+        if act == "briefing":
+            return await self._run_productivity_routine("briefing")
+        if act == "create_reminder":
+            res = await asyncio.to_thread(self.productivity.create_reminder, str(args.get("title") or ""), args.get("minutes"), str(args.get("query") or ""))
+            return {**res, "reply": f"Added reminder '{args.get('title')}' to Apple Reminders, sir." if res.get("ok") else f"Could not create reminder: {res.get('error')}"}
+        if act == "create_event":
+            res = await asyncio.to_thread(self.productivity.create_calendar_event, str(args.get("title") or "Event"), int(args.get("minutes") or 60), 60, "")
+            return {**res, "reply": f"Scheduled '{args.get('title')}' in Apple Calendar, sir." if res.get("ok") else f"Could not schedule event: {res.get('error')}"}
+        if act == "create_note":
+            res = await asyncio.to_thread(self.productivity.create_note, str(args.get("title") or "Jarvis Note"), str(args.get("query") or args.get("title") or ""))
+            return {**res, "reply": "Saved note in Apple Notes, sir." if res.get("ok") else f"Could not create note: {res.get('error')}"}
+        if act == "read_clipboard":
+            txt = self.productivity.read_clipboard()
+            return {"ok": True, "text": txt[:2000], "reply": txt[:240] or "Clipboard is empty."}
+        if act == "search_arxiv":
+            q = str(args.get("query") or args.get("title") or "transformer")
+            res = await self.productivity.search_arxiv(q, max_results=3)
+            papers = res.get("papers") or []
+            if not papers:
+                return {**res, "reply": f"No recent ArXiv papers matched {q}, sir."}
+            summary = "; ".join(f"{p['title']} ({p['published']})" for p in papers[:2])
+            return {**res, "reply": f"Top recent ArXiv papers on {q}: {summary}."}
+        if act == "convert_currency":
+            amt = float(args.get("amount") or 1.0)
+            res = await self.productivity.convert_currency(amt, str(args.get("from_cur") or "USD"), str(args.get("to_cur") or "INR"))
+            if res.get("ok"):
+                return {**res, "reply": f"{res['amount']:g} {res['from']} equals {res['result']} {res['to']}, sir."}
+            return {**res, "reply": f"Currency lookup failed: {res.get('error')}"}
+        if act == "calculate":
+            val = safe_eval_math(str(args.get("query") or args.get("title") or ""))
+            if val is None:
+                return {"ok": False, "reply": "Could not evaluate that expression safely, sir."}
+            return {"ok": True, "value": val, "reply": f"The result is {val:g}, sir."}
+        if act == "routine":
+            return await self._run_productivity_routine(str(args.get("title") or "study"))
+        return {"ok": False, "error": f"Unknown productivity action: {act}"}
+
+    async def _run_productivity_routine(self, routine: str) -> dict[str, Any]:
+        r = (routine or "briefing").strip().lower()
+        if r == "briefing":
+            t = collect_telemetry()
+            w_task = self.earth.get_weather_and_region(self.earth.viewport.lat, self.earth.viewport.lon)
+            snap_task = self.app_context.get_snapshot_async(scope="pim", explicit=True, force=True)
+            q_task = self.earth.get_quakes(lat=self.earth.viewport.lat, lon=self.earth.viewport.lon, radius_km=1200.0)
+            w, snap, qk = await asyncio.gather(w_task, snap_task, q_task, return_exceptions=True)
+            parts: list[str] = []
+            if isinstance(w, dict) and w.get("temp_c") is not None:
+                parts.append(f"{w.get('region', 'Local')}: {w['temp_c']}°C, {w.get('desc', '')}, sunrise {w.get('sunrise')}, sunset {w.get('sunset')}.")
+            pim = snap.get("pim", {}) if isinstance(snap, dict) else {}
+            evs = pim.get("calendar_events") or []
+            rems = pim.get("reminders") or []
+            if evs:
+                parts.append(f"Calendar has {len(evs)} upcoming events, starting with {evs[0].get('title')}.")
+            if rems:
+                parts.append(f"You have {len(rems)} pending reminders, top priority: {rems[0].get('title')}.")
+            if not evs and not rems:
+                parts.append("Your calendar and reminders queue are clear.")
+            tms = self.productivity.list_timers()
+            if tms:
+                parts.append(f"{len(tms)} active timer running.")
+            if isinstance(qk, dict) and qk.get("area_count"):
+                parts.append(f"{qk['area_count']} recent seismic events near focus.")
+            batt = f"{t['battery_percent']}%" if t.get("battery_percent") is not None else "AC power"
+            parts.append(f"Mac vitals nominal at {t['cpu_percent']}% CPU, {t['ram_percent']}% RAM, {batt} power.")
+            return {"ok": True, "reply": "Daily briefing for Priyanshu: " + " ".join(parts)}
+        if r == "coding":
+            await asyncio.to_thread(self._open_mac_app_sync, "Visual Studio Code")
+            await asyncio.to_thread(self._open_mac_app_sync, "Terminal")
+            tm = self.productivity.start_timer(45 * 60, label="Deep Coding Sprint", kind="pomodoro")
+            await self.hud_callback({"type": "timers_update", "timers": self.productivity.list_timers()})
+            return {"ok": True, "timer": tm, "reply": "Coding workspace armed, sir. Launched VS Code and Terminal with a 45-minute deep-focus timer."}
+        if r == "study":
+            tm = self.productivity.start_timer(25 * 60, label="AI Study Focus", kind="pomodoro")
+            await self.hud_callback({"type": "timers_update", "timers": self.productivity.list_timers()})
+            return {"ok": True, "timer": tm, "reply": "Study focus mode active, sir. Started a 25-minute Pomodoro timer; say 'solve screen' or ask ArXiv anytime."}
+        if r == "earth_watch":
+            self.earth.update_viewport({"layer_mode": "satellite", "show_quakes": True, "show_flights": True, "show_sats": True})
+            await self.hud_callback({"type": "hud_command", "mode": "earth", "earth_layer": "satellite", "earth_quakes": True, "earth_flights": True, "earth_sats": True})
+            return {"ok": True, "reply": "Earth Overwatch live in satellite mode with aviation, orbital satellites, and seismic sensors active, sir."}
+        if r == "break":
+            tm = self.productivity.start_timer(10 * 60, label="Recovery Break", kind="timer")
+            await self.hud_callback({"type": "timers_update", "timers": self.productivity.list_timers()})
+            return {"ok": True, "timer": tm, "reply": "Recovery break started for 10 minutes, sir. Step away and recharge."}
+        return {"ok": False, "error": f"Unknown routine: {routine}"}
 
     def _open_mac_app_sync(self, raw_app: str) -> dict[str, Any]:
         cleaned_raw = str(raw_app or "").strip()

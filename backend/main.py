@@ -12,7 +12,7 @@ from typing import Any, Literal
 
 import uvicorn
 from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -27,10 +27,12 @@ from backend.agent import (
 from backend.app_context import AllAppsContextEngine
 from backend.audio_engine import AudioEngine, is_stop_command
 from backend.config import MODELS_DIR, RENDERER_DIR, load_settings, save_settings
+from backend.earth_intel import EarthIntelEngine
 from backend.evals import run_eval_suite
 from backend.gesture_ml import get_sample_counts, load_gesture_model, record_sample, train_gesture_model
 from backend.mac_input import MacInputController
 from backend.memory import HybridMemoryEngine
+from backend.productivity import ProductivityEngine, parse_duration_seconds
 from backend.security import (
     extract_session_token,
     get_or_create_session_token,
@@ -52,6 +54,8 @@ _audio: AudioEngine | None = None
 _mac = MacInputController()
 _memory = HybridMemoryEngine(ollama_host=_settings.ollama_host)
 _vision = VisionAssistant(ollama_host=_settings.ollama_host, text_model=_settings.ollama_model)
+_earth = EarthIntelEngine()
+_productivity = ProductivityEngine()
 _current_mode: str = "main"
 _ax_notice_sent: bool = False
 _active_chat_task: asyncio.Task[Any] | None = None
@@ -83,10 +87,14 @@ async def perform_stop(transcript_text: str | None = None) -> dict[str, Any]:
 
 async def broadcast(payload: dict[str, Any]) -> None:
     global _current_mode
-    if payload.get("type") == "hud_command" and "mode" in payload:
-        _current_mode = str(payload["mode"])
-        if _audio is not None:
-            _audio.set_hud_mode(_current_mode)
+    if payload.get("type") == "hud_command":
+        if "mode" in payload:
+            _current_mode = str(payload["mode"])
+            if _audio is not None:
+                _audio.set_hud_mode(_current_mode)
+        if isinstance(payload.get("theme"), str) and payload["theme"] in ("cyan", "cyber", "wildhouse", "canyon", "northfall", "emerald"):
+            _settings.hud_theme = str(payload["theme"])
+            save_settings(_settings)
 
     dead: list[WebSocket] = []
     for ws in list(_clients):
@@ -203,7 +211,7 @@ async def lifespan(_app: FastAPI):
     harden_data_permissions()
     get_or_create_session_token()
     loop = asyncio.get_running_loop()
-    _agent = JarvisAgent(_settings, broadcast, memory=_memory, vision=_vision)
+    _agent = JarvisAgent(_settings, broadcast, memory=_memory, vision=_vision, earth=_earth, productivity=_productivity)
     _audio = AudioEngine(_settings, loop, broadcast, handle_user_speech)
     _agent.mic_controller = _audio
     _audio.start()
@@ -222,14 +230,29 @@ async def lifespan(_app: FastAPI):
     # Warm up local embedder / gesture neural weights without delaying boot
     asyncio.create_task(_memory.detect_ollama_embedder())
     asyncio.create_task(asyncio.to_thread(load_gesture_model))
+    # Pre-warm Earth planetary telemetry feeds cleanly in background
+    asyncio.create_task(_earth.get_quakes())
+    asyncio.create_task(_earth.get_satellites())
+    asyncio.create_task(_earth.get_weather_and_region(_earth.viewport.lat, _earth.viewport.lon))
+
+    async def _on_timer_fire(timer_info: dict[str, Any]) -> None:
+        msg = f"Time is up for {timer_info.get('label', 'your timer')}, sir."
+        await broadcast({"type": "timer_alert", "timer": timer_info, "timers": _productivity.list_timers(), "text": msg})
+        if _audio is not None:
+            asyncio.create_task(_audio.speak_async(msg))
+
+    async def _on_timer_tick(timers: list[dict[str, Any]]) -> None:
+        await broadcast({"type": "timers_update", "timers": timers})
 
     t1 = asyncio.create_task(_telemetry_loop())
     t2 = asyncio.create_task(refresh_weather_loop())
+    t3 = asyncio.create_task(_productivity.ticker_loop(_on_timer_fire, _on_timer_tick))
     try:
         yield
     finally:
         t1.cancel()
         t2.cancel()
+        t3.cancel()
         if _audio is not None:
             _audio.stop()
 
@@ -278,12 +301,12 @@ class ChatRequest(BaseModel):
     speak: bool = True
 
 
-_ALLOWED_MODES = Literal["main", "holodesk", "overlay", "island", "standby"]
+_ALLOWED_MODES = Literal["main", "holodesk", "earth", "overlay", "island", "standby"]
 _ALLOWED_MODELS = Literal[
     "reactor", "helmet", "suit", "engine", "drone", "globe", "dna", "topology",
     "transformer", "armor", "harp", "neuro", "arcane", "particles",
 ]
-_ALLOWED_THEMES = Literal["cyan", "gold", "emerald"]
+_ALLOWED_THEMES = Literal["cyan", "cyber", "wildhouse", "canyon", "northfall", "emerald"]
 _ALLOWED_CAMERAS = Literal["iso", "top", "front", "side"]
 
 
@@ -302,6 +325,46 @@ class ModeRequest(BaseModel):
     palm_shields: bool | None = None
     webcam_bg: bool | None = None
     reset: bool | None = None
+    earth_layer: Literal["blueprint", "satellite"] | None = None
+    earth_focus: dict[str, Any] | None = None
+    earth_quakes: bool | None = None
+    earth_flights: bool | None = None
+    earth_sats: bool | None = None
+    earth_zoom: float | None = None
+
+
+class EarthStateRequest(BaseModel):
+    lat: float | None = Field(default=None, ge=-85.0, le=85.0)
+    lon: float | None = Field(default=None, ge=-180.0, le=180.0)
+    altitude_km: float | None = Field(default=None, ge=1.0, le=22000.0)
+    radius_km: float | None = Field(default=None, ge=50.0, le=12000.0)
+    layer_mode: Literal["blueprint", "satellite"] | None = None
+    region: str | None = Field(default=None, max_length=80)
+    show_quakes: bool | None = None
+    show_flights: bool | None = None
+    show_sats: bool | None = None
+
+
+class TimerRequest(BaseModel):
+    action: Literal["start", "cancel"] = "start"
+    seconds: int | None = Field(default=None, ge=5, le=86400)
+    duration_text: str | None = Field(default=None, max_length=80)
+    label: str = Field(default="Focus Timer", min_length=1, max_length=60)
+    kind: Literal["timer", "pomodoro", "alarm"] = "timer"
+    target: str = Field(default="all", max_length=60)
+
+
+class PimCreateRequest(BaseModel):
+    kind: Literal["reminder", "event", "note"]
+    title: str = Field(..., min_length=1, max_length=180)
+    body: str = Field(default="", max_length=4000)
+    minutes_from_now: int | None = Field(default=None, ge=1, le=525600)
+    duration_minutes: int = Field(default=60, ge=10, le=480)
+    location: str = Field(default="", max_length=140)
+
+
+class RoutineRequest(BaseModel):
+    routine: Literal["coding", "study", "earth_watch", "break", "briefing"]
 
 
 class SigilRecordRequest(BaseModel):
@@ -384,7 +447,10 @@ async def health(request: Request) -> JSONResponse:
             "language_mode": _settings.stt_language,
             "stt_language": _settings.stt_language,
             "tts_voice": _settings.tts_voice,
+            "hud_theme": _settings.hud_theme,
             "owner_name": _settings.owner_name,
+            "timers": _productivity.list_timers(),
+            "earth_viewport": _earth.viewport.to_dict(),
             "voice_id": _audio._voice_id.status(_settings.voice_lock_enabled, _settings.voice_threshold) if _audio else {},
             "apps_summary": (_agent.app_context._last_snapshot or {}).get("summary", {}) if _agent else {},
         }
@@ -508,6 +574,12 @@ async def hud_endpoint(req: ModeRequest) -> JSONResponse:
         "palm_shields",
         "webcam_bg",
         "reset",
+        "earth_layer",
+        "earth_focus",
+        "earth_quakes",
+        "earth_flights",
+        "earth_sats",
+        "earth_zoom",
     ):
         val = getattr(req, field_name)
         if val is not None:
@@ -740,6 +812,122 @@ async def clap_test_endpoint() -> JSONResponse:
     return JSONResponse({"ok": True})
 
 
+@app.get("/api/earth/state")
+async def earth_state_get() -> JSONResponse:
+    return JSONResponse({"ok": True, "viewport": _earth.viewport.to_dict()})
+
+
+@app.post("/api/earth/state")
+async def earth_state_post(req: EarthStateRequest) -> JSONResponse:
+    vp = _earth.update_viewport(req.model_dump(exclude_none=True))
+    return JSONResponse({"ok": True, "viewport": vp})
+
+
+@app.get("/api/earth/quakes")
+async def earth_quakes_get(lat: float | None = None, lon: float | None = None, radius_km: float | None = None) -> JSONResponse:
+    q_lat = _earth.viewport.lat if lat is None else max(-85.0, min(85.0, lat))
+    q_lon = _earth.viewport.lon if lon is None else max(-180.0, min(180.0, lon))
+    q_rad = _earth.viewport.radius_km if radius_km is None else max(50.0, min(12000.0, radius_km))
+    return JSONResponse(await _earth.get_quakes(lat=q_lat, lon=q_lon, radius_km=q_rad))
+
+
+@app.get("/api/earth/satellites")
+async def earth_satellites_get() -> JSONResponse:
+    return JSONResponse(await _earth.get_satellites())
+
+
+@app.get("/api/earth/flights")
+async def earth_flights_get(lat: float | None = None, lon: float | None = None, span_deg: float = 12.0) -> JSONResponse:
+    f_lat = _earth.viewport.lat if lat is None else max(-85.0, min(85.0, lat))
+    f_lon = _earth.viewport.lon if lon is None else max(-180.0, min(180.0, lon))
+    return JSONResponse(await _earth.get_flights(lat=f_lat, lon=f_lon, span_deg=span_deg))
+
+
+@app.get("/api/earth/weather")
+async def earth_weather_get(lat: float | None = None, lon: float | None = None) -> JSONResponse:
+    w_lat = _earth.viewport.lat if lat is None else max(-85.0, min(85.0, lat))
+    w_lon = _earth.viewport.lon if lon is None else max(-180.0, min(180.0, lon))
+    return JSONResponse({"ok": True, "weather": await _earth.get_weather_and_region(w_lat, w_lon)})
+
+
+@app.get("/api/earth/search")
+async def earth_search_get(q: str) -> JSONResponse:
+    if len(q) > 120:
+        return JSONResponse({"ok": False, "error": "Query too long"}, status_code=400)
+    hit = await _earth.resolve_place(q)
+    return JSONResponse({"ok": hit is not None, "place": hit})
+
+
+@app.get("/api/earth/tile/{style}/{z}/{x}/{y}")
+async def earth_tile_proxy(style: str, z: int, x: int, y: int):
+    res = await _earth.get_tile(style, z, x, y)
+    if res is None:
+        return JSONResponse({"detail": "Tile unavailable"}, status_code=404)
+    raw, ctype = res
+    return Response(content=raw, media_type=ctype, headers={"Cache-Control": "public, max-age=86400"})
+
+
+@app.get("/api/productivity/overview")
+async def productivity_overview() -> JSONResponse:
+    _productivity.sample_clipboard()
+    return JSONResponse(
+        {
+            "ok": True,
+            "timers": _productivity.list_timers(),
+            "clipboard": [
+                {"ts": item["ts"], "preview": item["preview"], "chars": item["chars"]}
+                for item in list(_productivity.clipboard_history)[:8]
+            ],
+        }
+    )
+
+
+@app.post("/api/productivity/timer")
+async def productivity_timer(req: TimerRequest) -> JSONResponse:
+    if req.action == "cancel":
+        out = _productivity.cancel_timer(req.target)
+        await broadcast({"type": "timers_update", "timers": out["timers"]})
+        return JSONResponse(out)
+    sec = req.seconds
+    if sec is None and req.duration_text:
+        sec = parse_duration_seconds(req.duration_text)
+    if sec is None:
+        sec = 1500 if req.kind == "pomodoro" else 300
+    tm = _productivity.start_timer(sec, label=req.label, kind=req.kind)
+    timers = _productivity.list_timers()
+    await broadcast({"type": "timers_update", "timers": timers})
+    return JSONResponse({"ok": True, "timer": tm, "timers": timers})
+
+
+@app.post("/api/productivity/pim")
+async def productivity_pim_create(req: PimCreateRequest) -> JSONResponse:
+    if req.kind == "reminder":
+        res = await asyncio.to_thread(_productivity.create_reminder, req.title, req.minutes_from_now, req.body)
+    elif req.kind == "event":
+        res = await asyncio.to_thread(
+            _productivity.create_calendar_event,
+            req.title,
+            req.minutes_from_now or 60,
+            req.duration_minutes,
+            req.location,
+        )
+    else:
+        res = await asyncio.to_thread(_productivity.create_note, req.title, req.body or req.title)
+    return JSONResponse(res)
+
+
+@app.get("/api/productivity/arxiv")
+async def productivity_arxiv(q: str, max_results: int = 4) -> JSONResponse:
+    return JSONResponse(await _productivity.search_arxiv(q, max_results=max_results))
+
+
+@app.post("/api/productivity/routine")
+async def productivity_routine(req: RoutineRequest) -> JSONResponse:
+    assert _agent is not None
+    res = await _agent._run_productivity_routine(req.routine)
+    return JSONResponse(res)
+
+
 _ALLOWED_OS_ACTIONS = frozenset(
     {
         "volume_up",
@@ -846,7 +1034,10 @@ async def websocket_endpoint(ws: WebSocket) -> None:
                     "stt_language": _settings.stt_language,
                     "stt_model": _settings.stt_model,
                     "ollama_model": await _agent.resolve_model() if _agent else _settings.ollama_model,
+                    "hud_theme": _settings.hud_theme,
                     "owner_name": _settings.owner_name,
+                    "timers": _productivity.list_timers(),
+                    "earth_viewport": _earth.viewport.to_dict(),
                     "voice_id": _audio._voice_id.status(_settings.voice_lock_enabled, _settings.voice_threshold) if _audio else {},
                 },
             }

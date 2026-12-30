@@ -14,7 +14,7 @@ app/renderer/vendor/
 npm-debug.log*
 
 # Runtime Secrets, Personal Memory DB, Biometrics, Logs & Local Config
-data/
+/data/
 jarvis_config.json
 .jarvis_session_token
 .env

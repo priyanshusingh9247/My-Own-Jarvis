@@ -6,7 +6,7 @@
   <title>J.A.R.V.I.S.</title>
   <link rel="stylesheet" href="/styles.css" />
 </head>
-<body data-mode="main">
+<body data-mode="main" data-theme="cyan">
   <div class="bg-grid"></div>
   <div class="scanlines"></div>
 
@@ -19,9 +19,12 @@
       <span class="topbar-fps" id="hud-fps">60 FPS</span>
     </div>
     <div class="topbar-controls">
+      <span class="pill clickable hidden" id="hud-timer-pill" title="Active Timer / Pomodoro (Click to manage)">⏱ 00:00</span>
+      <button class="hud-btn accent" id="btn-earth" title="Interactive Earth, Satellite Imagery, Live Flights & Earthquakes">EARTH</button>
       <button class="hud-btn accent" id="btn-holodesk">HOLODESK</button>
       <button class="hud-btn accent" id="btn-all-apps" title="Control ALL Mac apps with hand gestures in compact floating overlay (⌘⇧G)">ALL APPS</button>
       <button class="hud-btn accent" id="btn-island" title="Top-Center Dynamic Notch Pill (⌘⇧I / ⌃⇧I)">NOTCH</button>
+      <button class="hud-btn" id="btn-life-hub" title="Productivity Hub: Timers, Morning Briefing, Apple Reminders/Notes & ArXiv">LIFE HUB</button>
       <button class="hud-btn" id="btn-ml-lab" title="AI/ML Studio: Hybrid RAG, PyTorch Gesture Trainer & Evals">ML LAB</button>
       <button class="hud-btn" id="btn-lang" title="Speech recognition input language (Jarvis always speaks British English)">HEAR: AUTO</button>
       <button class="hud-btn" id="btn-mic">MIC: ON</button>
@@ -199,16 +202,42 @@
           <span class="deck-title">SIGIL DRAW</span>
         </button>
       </div>
+      <div class="color-sections-bar" id="color-sections-bar" aria-label="Color Sections">
+        <button class="palette-chip" data-theme-pick="cyber" title="Cyber Rose: Jet Black #0A0A0A • Cerulean Blue #007BA7 • Neon Rose #FF2D95">
+          <span class="sw-tri"><i class="sw sw-jet"></i><i class="sw sw-cerulean"></i><i class="sw sw-rose"></i></span>
+          <span>CYBER ROSE</span>
+        </button>
+        <button class="palette-chip" data-theme-pick="wildhouse" title="Wildhouse: Forest Green #12302A • Soft Sage #DDE6DA • Hot Pink #FF2E8A">
+          <span class="sw-tri"><i class="sw sw-forest"></i><i class="sw sw-sage"></i><i class="sw sw-hotpink"></i></span>
+          <span>WILDHOUSE</span>
+        </button>
+        <button class="palette-chip" data-theme-pick="canyon" title="Siq Canyon: Deep Cocoa #2B1710 • Warm Sand #EADBC8 • Bright Turquoise #19D3C5">
+          <span class="sw-tri"><i class="sw sw-cocoa"></i><i class="sw sw-sand"></i><i class="sw sw-turquoise"></i></span>
+          <span>SIQ CANYON</span>
+        </button>
+        <button class="palette-chip" data-theme-pick="northfall" title="Northfall: Storm Gray #2C3540 • Pale Sky #DCE7F0 • Sun Yellow #FFD21F">
+          <span class="sw-tri"><i class="sw sw-storm"></i><i class="sw sw-palesky"></i><i class="sw sw-sunyellow"></i></span>
+          <span>NORTHFALL</span>
+        </button>
+        <button class="palette-chip active" data-theme-pick="cyan" title="Classic Stark Cyan: Deep Void #010409 • Cyan #24E6FF • Amber #FFAE38">
+          <span class="sw-tri"><i class="sw sw-deepcyan"></i><i class="sw sw-cyan"></i><i class="sw sw-amber"></i></span>
+          <span>CYAN</span>
+        </button>
+        <button class="palette-chip" data-theme-pick="emerald" title="Emerald Matrix: Deep Pine #021A12 • Emerald #2AFF9D • Ice Cyan #22E3FF">
+          <span class="sw-tri"><i class="sw sw-pine"></i><i class="sw sw-emerald"></i><i class="sw sw-cyan"></i></span>
+          <span>EMERALD</span>
+        </button>
+      </div>
       <div class="center-foot-telemetry" id="center-foot-telemetry">UPLINK: NOMINAL • VOICE: AUTO EN/HI • GESTURES: 5-FINGER + HARP + NEURO + IN-APP SOLVE</div>
     </section>
 
     <!-- Right Conversation & Command Column -->
     <aside class="panel stark-panel right-panel">
-      <div class="global-monitor-card">
+      <div class="global-monitor-card clickable" id="global-monitor-card" title="Click to launch Interactive Earth Command Center">
         <div class="gm-meta">
           <div class="section-label" style="margin-bottom:4px;">GLOBAL MONITOR</div>
           <div class="weather-line" id="weather-line" style="margin-top:0;">SENSORS: LOCAL TELEMETRY</div>
-          <div class="gm-sub">SATELLITE UPLINK // NOMINAL</div>
+          <div class="gm-sub">SATELLITE UPLINK // CLICK FOR EARTH</div>
         </div>
         <canvas id="mini-globe-canvas" width="104" height="68"></canvas>
       </div>
@@ -233,11 +262,11 @@
       <div class="chat-log" id="chat-log"></div>
 
       <div class="quick-chips">
-        <button class="chip" data-cmd="Solve all visible questions on screen, verify all test cases pass, submit and finish.">Solve All + Finish</button>
+        <button class="chip" data-cmd="Give me my daily briefing">Daily Briefing</button>
+        <button class="chip" data-cmd="Show me the Earth">Earth View</button>
+        <button class="chip" data-cmd="Start a 25 minute Pomodoro focus timer">25m Focus</button>
+        <button class="chip" data-cmd="Solve all visible questions on screen, verify all test cases pass, submit and finish.">Solve All</button>
         <button class="chip" data-cmd="Inspect my active Mac screen and solve what is shown concisely.">Solve Current</button>
-        <button class="chip" data-cmd="Show Laser Harp in Holodesk">Laser Harp</button>
-        <button class="chip" data-cmd="Show Neuro Brain in Holodesk">Neuro Brain</button>
-        <button class="chip" data-cmd="भाई आज का system status बताओ">System Check</button>
       </div>
 
       <form class="cmd-form" id="cmd-form">
@@ -251,6 +280,60 @@
       </form>
     </aside>
   </main>
+
+  <!-- Interactive Earth & Planetary OSINT Command Center (mode="earth") -->
+  <section id="earth-view" class="view earth-view hidden">
+    <div id="earth-gl-host" class="earth-gl-host hidden"></div>
+    <canvas id="earth-canvas" class="earth-canvas"></canvas>
+
+    <div class="earth-telemetry-box">
+      <div class="earth-clock-row">
+        <span id="earth-clock-time">--:--</span>
+        <span id="earth-clock-tz">UTC</span>
+      </div>
+      <div class="earth-meta-line" id="earth-date-line">----</div>
+      <div class="earth-meta-line" id="earth-coords-line">+18.5204, +73.8567</div>
+      <div class="earth-meta-line" id="earth-alt-line">ALT 12,742 km • BLUEPRINT</div>
+    </div>
+
+    <div class="earth-weather-box" id="earth-weather-box">
+      <div class="earth-region-title" id="earth-region-name">Pune, India</div>
+      <div class="earth-weather-sub" id="earth-weather-sub">Local Telemetry • Ready</div>
+      <div class="earth-weather-stats" id="earth-weather-stats">--°C • Humidity --% • Wind -- km/h</div>
+      <div class="earth-weather-sun" id="earth-weather-sun">Sunrise --:-- • Sunset --:--</div>
+    </div>
+
+    <div class="earth-control-rail">
+      <button class="earth-rail-btn active" id="btn-earth-blueprint" title="Tactical Blueprint Vector View">BLUEPRINT</button>
+      <button class="earth-rail-btn" id="btn-earth-satellite" title="True-Color Satellite Imagery">SATELLITE</button>
+      <div class="holo-divider"></div>
+      <button class="earth-rail-btn active" id="btn-earth-quakes" title="Toggle USGS Earthquakes">QUAKES</button>
+      <button class="earth-rail-btn active" id="btn-earth-flights" title="Toggle Live OpenSky Flights">FLIGHTS</button>
+      <button class="earth-rail-btn active" id="btn-earth-sats" title="Toggle Orbital Satellites & ISS">ORBITS</button>
+      <div class="holo-divider"></div>
+      <button class="earth-rail-btn" id="btn-earth-zoom-in" title="Zoom In">+</button>
+      <button class="earth-rail-btn" id="btn-earth-zoom-out" title="Zoom Out">−</button>
+      <button class="earth-rail-btn" id="btn-earth-reset" title="Reset Global Orbit">ORBIT</button>
+      <button class="earth-rail-btn" data-fly="Pune">PUNE</button>
+      <button class="earth-rail-btn" data-fly="New York">NYC</button>
+      <button class="earth-rail-btn" data-fly="London">LDN</button>
+      <button class="earth-rail-btn" data-fly="Tokyo">TYO</button>
+    </div>
+
+    <div class="earth-bottom-bar">
+      <div class="earth-legend-pills">
+        <span class="pill" id="earth-stat-quakes">QUAKES: 0</span>
+        <span class="pill" id="earth-stat-flights">FLIGHTS: 0</span>
+        <span class="pill" id="earth-stat-sats">ORBITERS: 6</span>
+      </div>
+      <form class="earth-search-form" id="earth-search-form">
+        <input type="text" id="earth-search-input" placeholder="Fly to city/country (e.g. Tokyo, West Virginia)..." autocomplete="off" />
+        <button type="submit" class="hud-btn accent mini">FLY TO</button>
+      </form>
+      <div class="earth-spoken-strip" id="earth-hover-readout">Drag to spin/pan • Scroll to zoom • Say "change to satellite view" or "show earthquakes here"</div>
+      <button class="hud-btn warn mini" id="btn-earth-exit">MAIN HUD</button>
+    </div>
+  </section>
 
   <!-- Holodesk AR Webcam + Hand Tracking + 3D View -->
   <section id="holodesk-view" class="view holodesk-view hidden">
@@ -370,6 +453,14 @@
       <div class="holo-btn-row" style="margin-top: 4px;">
         <button class="holo-tile active" id="btn-spin" data-air-target>SPIN: ON</button>
         <button class="holo-tile" id="btn-theme" data-air-target>THEME: CYAN</button>
+      </div>
+      <div class="holo-theme-strip" id="holo-theme-swatches">
+        <button class="holo-sw-btn" data-theme-pick="cyber" data-air-target title="Cyber Rose (#0A0A0A / #007BA7 / #FF2D95)"><span class="sw-tri"><i class="sw sw-jet"></i><i class="sw sw-cerulean"></i><i class="sw sw-rose"></i></span>CYBER</button>
+        <button class="holo-sw-btn" data-theme-pick="wildhouse" data-air-target title="Wildhouse (#12302A / #DDE6DA / #FF2E8A)"><span class="sw-tri"><i class="sw sw-forest"></i><i class="sw sw-sage"></i><i class="sw sw-hotpink"></i></span>WILD</button>
+        <button class="holo-sw-btn" data-theme-pick="canyon" data-air-target title="Siq Canyon (#2B1710 / #EADBC8 / #19D3C5)"><span class="sw-tri"><i class="sw sw-cocoa"></i><i class="sw sw-sand"></i><i class="sw sw-turquoise"></i></span>SIQ</button>
+        <button class="holo-sw-btn" data-theme-pick="northfall" data-air-target title="Northfall (#2C3540 / #DCE7F0 / #FFD21F)"><span class="sw-tri"><i class="sw sw-storm"></i><i class="sw sw-palesky"></i><i class="sw sw-sunyellow"></i></span>NORTH</button>
+        <button class="holo-sw-btn" data-theme-pick="cyan" data-air-target title="Stark Cyan (#010409 / #24E6FF / #FFAE38)"><span class="sw-tri"><i class="sw sw-deepcyan"></i><i class="sw sw-cyan"></i><i class="sw sw-amber"></i></span>CYAN</button>
+        <button class="holo-sw-btn" data-theme-pick="emerald" data-air-target title="Emerald (#021A12 / #2AFF9D / #22E3FF)"><span class="sw-tri"><i class="sw sw-pine"></i><i class="sw sw-emerald"></i><i class="sw sw-cyan"></i></span>EMRD</button>
       </div>
       <div class="holo-btn-row" style="margin-top: 4px;">
         <button class="holo-tile" id="btn-reset-holo" data-air-target>RESET VIEW</button>
@@ -549,6 +640,71 @@
       <div class="island-drawer-actions">
         <button class="hud-btn mini" id="btn-island-copy" title="Copy answer">COPY</button>
         <button class="hud-btn mini warn" id="btn-island-collapse">MIN</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Real-Life Productivity & Routines Hub Modal -->
+  <section id="life-hub-modal" class="ml-modal hidden">
+    <div class="ml-dialog">
+      <div class="ml-header">
+        <span>J.A.R.V.I.S. // REAL-LIFE PRODUCTIVITY & INTELLIGENCE HUB</span>
+        <button class="hud-btn warn" id="btn-life-close">CLOSE</button>
+      </div>
+      <div class="ml-grid">
+        <div class="ml-card">
+          <div class="holo-sub">TIMERS, POMODORO & ONE-CLICK ROUTINES</div>
+          <div class="ml-row" style="flex-wrap:wrap;">
+            <button class="hud-btn mini accent" data-quick-timer="5" data-timer-label="5m Timer">5m TIMER</button>
+            <button class="hud-btn mini accent" data-quick-timer="25" data-timer-label="Pomodoro Focus">25m POMODORO</button>
+            <button class="hud-btn mini" data-routine="briefing">DAILY BRIEFING</button>
+            <button class="hud-btn mini" data-routine="coding">CODING MODE</button>
+            <button class="hud-btn mini" data-routine="study">STUDY MODE</button>
+            <button class="hud-btn mini" data-routine="earth_watch">EARTH WATCH</button>
+            <button class="hud-btn mini warn" id="btn-timer-cancel-all">CLEAR TIMERS</button>
+          </div>
+          <div class="ml-row">
+            <input type="number" id="input-timer-mins" min="1" max="1440" value="15" style="max-width:72px;" />
+            <input type="text" id="input-timer-label" placeholder="Timer label (e.g. DSA Practice)" />
+            <button class="hud-btn accent" id="btn-timer-start">START</button>
+          </div>
+          <pre class="ml-out" id="life-timers-out">No active timers.</pre>
+
+          <div class="holo-divider"></div>
+          <div class="holo-sub">CREATE REAL APPLE REMINDER / CALENDAR EVENT / NOTE</div>
+          <div class="ml-row">
+            <select id="select-pim-kind" style="max-width:128px;">
+              <option value="reminder">Reminder</option>
+              <option value="event">Calendar Event</option>
+              <option value="note">Apple Note</option>
+            </select>
+            <input type="text" id="input-pim-title" placeholder="Title (e.g. Submit AI Assignment)" />
+            <input type="number" id="input-pim-mins" min="1" value="60" placeholder="In min" style="max-width:80px;" title="Minutes from now (optional for Reminder/Event)" />
+          </div>
+          <div class="ml-row">
+            <input type="text" id="input-pim-body" placeholder="Optional details, location, or note body..." />
+            <button class="hud-btn accent" id="btn-pim-save">SAVE IN MAC</button>
+          </div>
+          <pre class="ml-out" id="pim-output">Create real Reminders, Calendar events, or Apple Notes natively.</pre>
+        </div>
+
+        <div class="ml-card">
+          <div class="holo-sub">ARXIV AI/ML RESEARCH RADAR</div>
+          <div class="ml-row">
+            <input type="text" id="input-arxiv-query" value="multimodal agents" placeholder="Search AI/ML topic on ArXiv..." />
+            <button class="hud-btn accent" id="btn-arxiv-search">SEARCH ARXIV</button>
+          </div>
+          <pre class="ml-out" id="arxiv-output" style="max-height:175px;">Enter an AI/ML topic to pull live latest preprints from ArXiv.</pre>
+
+          <div class="holo-divider"></div>
+          <div class="holo-sub">SMART CLIPBOARD & REAL-TIME TOOLS</div>
+          <div class="ml-row">
+            <button class="hud-btn mini" id="btn-clip-refresh">REFRESH CLIPBOARD</button>
+            <button class="hud-btn mini accent" id="btn-clip-summarize">SUMMARIZE LAST</button>
+            <button class="hud-btn mini" id="btn-fx-quick">USD→INR & BTC</button>
+          </div>
+          <pre class="ml-out" id="clipboard-output" style="max-height:165px;">Clipboard ring empty (secrets are automatically skipped).</pre>
+        </div>
       </div>
     </div>
   </section>

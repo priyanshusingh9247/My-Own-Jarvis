@@ -77,6 +77,7 @@ let currentMode = 'main';
 let micEnabled = true;
 let cameraEnabled = true;
 let languageMode = 'auto';
+let hudTheme = 'cyan';
 let savedHudBounds = null;
 let windowLayout = 'full'; // 'full' | 'overlay' | 'island'
 let islandExpanded = false;
@@ -656,6 +657,16 @@ function refreshTrayMenu() {
       click: quickSolveScreen,
     },
     {
+      label: 'Earth Command Center',
+      click: () => {
+        setWindowLayout('full');
+        showHud();
+        currentMode = 'earth';
+        postBackend('/api/hud', { mode: 'earth' });
+        refreshTrayMenu();
+      },
+    },
+    {
       label: 'Main Circular HUD',
       click: () => {
         setWindowLayout('full');
@@ -743,6 +754,26 @@ function refreshTrayMenu() {
       ],
     },
     {
+      label: 'Color Palette',
+      submenu: [
+        ['cyber', 'Cyber Rose (#0A0A0A / #007BA7 / #FF2D95)'],
+        ['wildhouse', 'Wildhouse (#12302A / #DDE6DA / #FF2E8A)'],
+        ['canyon', 'Siq Canyon (#2B1710 / #EADBC8 / #19D3C5)'],
+        ['northfall', 'Northfall (#2C3540 / #DCE7F0 / #FFD21F)'],
+        ['cyan', 'Classic Stark Cyan'],
+        ['emerald', 'Emerald Matrix'],
+      ].map(([id, label]) => ({
+        label,
+        type: 'radio',
+        checked: hudTheme === id,
+        click: async () => {
+          hudTheme = id;
+          await postBackend('/api/hud', { theme: id });
+          refreshTrayMenu();
+        },
+      })),
+    },
+    {
       label: 'Toggle Fullscreen',
       click: () => {
         if (mainWindow) {
@@ -793,12 +824,14 @@ function createTray() {
         h.mode !== currentMode ||
         h.mic_enabled !== micEnabled ||
         nextCam !== cameraEnabled ||
-        h.language_mode !== languageMode
+        h.language_mode !== languageMode ||
+        (h.hud_theme && h.hud_theme !== hudTheme)
       ) {
         currentMode = h.mode || currentMode;
         micEnabled = Boolean(h.mic_enabled);
         cameraEnabled = nextCam;
         languageMode = h.language_mode || languageMode;
+        hudTheme = h.hud_theme || hudTheme;
         if (Date.now() >= layoutHoldUntil) {
           setWindowLayout(currentMode === 'overlay' ? 'overlay' : currentMode === 'island' ? 'island' : 'full');
         }
@@ -915,6 +948,7 @@ app.whenReady().then(async () => {
       micEnabled = Boolean(h.mic_enabled);
       cameraEnabled = h.camera_enabled !== false;
       languageMode = h.language_mode || 'auto';
+      hudTheme = h.hud_theme || 'cyan';
     }
 
     buildAppMenu();

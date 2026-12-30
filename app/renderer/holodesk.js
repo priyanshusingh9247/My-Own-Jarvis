@@ -7,24 +7,57 @@ const THEMES = {
   cyan: {
     keyLight: 0x22e3ff,
     rimLight: 0xffae38,
+    ambient: 0x88eeff,
     primary: 0x22e3ff,
     primaryEmissive: 0x0b6b88,
     accent: 0xffae38,
     accentEmissive: 0x994c00,
     scan: 0x5ef6ff,
   },
-  gold: {
-    keyLight: 0xffb838,
-    rimLight: 0xff3b30,
-    primary: 0xff453a,
-    primaryEmissive: 0x7a120a,
-    accent: 0xffc44d,
-    accentEmissive: 0x9a5c00,
-    scan: 0xffc44d,
+  cyber: {
+    keyLight: 0x007ba7,
+    rimLight: 0xff2d95,
+    ambient: 0x5ac8fa,
+    primary: 0x007ba7,
+    primaryEmissive: 0x004966,
+    accent: 0xff2d95,
+    accentEmissive: 0x8c004a,
+    scan: 0xff2d95,
+  },
+  wildhouse: {
+    keyLight: 0xdde6da,
+    rimLight: 0xff2e8a,
+    ambient: 0x3b7668,
+    primary: 0xdde6da,
+    primaryEmissive: 0x12302a,
+    accent: 0xff2e8a,
+    accentEmissive: 0x800a43,
+    scan: 0xff2e8a,
+  },
+  canyon: {
+    keyLight: 0xeadbc8,
+    rimLight: 0x19d3c5,
+    ambient: 0x73422e,
+    primary: 0xeadbc8,
+    primaryEmissive: 0x2b1710,
+    accent: 0x19d3c5,
+    accentEmissive: 0x0a5e58,
+    scan: 0x19d3c5,
+  },
+  northfall: {
+    keyLight: 0xdce7f0,
+    rimLight: 0xffd21f,
+    ambient: 0x5c6e82,
+    primary: 0xdce7f0,
+    primaryEmissive: 0x2c3540,
+    accent: 0xffd21f,
+    accentEmissive: 0x806500,
+    scan: 0xffd21f,
   },
   emerald: {
     keyLight: 0x2aff9d,
     rimLight: 0x22e3ff,
+    ambient: 0x9bf6d1,
     primary: 0x1ee68a,
     primaryEmissive: 0x085c37,
     accent: 0x7bf5ff,
@@ -201,10 +234,22 @@ export class HolodeskScene {
     if (!THEMES[themeId]) return;
     this.themeId = themeId;
     const t = THEMES[themeId];
+    this.ambient.color.setHex(t.ambient || t.keyLight);
     this.keyLight.color.setHex(t.keyLight);
     this.rimLight.color.setHex(t.rimLight);
     this.scanPlane.material.color.setHex(t.scan);
     if (this.pedestalRing?.material) this.pedestalRing.material.color.setHex(t.primary);
+    if (this.inspectBox?.material) this.inspectBox.material.color.setHex(t.accent);
+    if (this.grid) {
+      this.scene.remove(this.grid);
+      this.grid.geometry?.dispose();
+      this.grid.material?.dispose();
+      this.grid = new THREE.PolarGridHelper(2.2, 12, 6, 64, t.primary, t.primaryEmissive);
+      this.grid.position.y = -1.58;
+      this.grid.material.opacity = 0.48;
+      this.grid.material.transparent = true;
+      this.scene.add(this.grid);
+    }
     this.particleMatrix.setThemeColors(t.primary, t.accent);
     this.armorSystem.setThemeColors(t.primary, t.accent);
     this._buildModel(this.modelId);

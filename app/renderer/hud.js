@@ -1,11 +1,88 @@
 import { HolodeskScene, HOLODESK_MODELS } from '/holodesk.js';
+import { EarthCommandCenter } from '/earth.js';
 import { HolodeskVision } from '/vision.js';
 import { EMOTION_ATLAS, renderEyeAndMriHUD } from '/neuro_brain.js';
 import { SpatialCardManager } from '/spatial_cards.js';
 import { SIGIL_CATALOG, SIGIL_ORDER } from '/sigils.js';
 
 const MODELS_ORDER = HOLODESK_MODELS;
-const THEMES_ORDER = ['cyan', 'gold', 'emerald'];
+const THEMES_ORDER = ['cyan', 'cyber', 'wildhouse', 'canyon', 'northfall', 'emerald'];
+const UI_THEMES = {
+  cyan: {
+    label: 'STARK CYAN',
+    primary: '#24e6ff',
+    primaryRgb: '36, 230, 255',
+    secondary: '#1d7fff',
+    secondaryRgb: '29, 127, 255',
+    accent: '#ffae38',
+    accentRgb: '255, 174, 56',
+    scan: 'rgba(108, 249, 170, 0.8)',
+    coreDot: '#dffbff',
+    speakingRgb: '120, 248, 255',
+  },
+  cyber: {
+    label: 'CYBER ROSE',
+    primary: '#007ba7',
+    primaryRgb: '0, 123, 167',
+    secondary: '#1cb5ea',
+    secondaryRgb: '28, 181, 234',
+    accent: '#ff2d95',
+    accentRgb: '255, 45, 149',
+    scan: 'rgba(255, 45, 149, 0.88)',
+    coreDot: '#ffffff',
+    speakingRgb: '255, 45, 149',
+  },
+  wildhouse: {
+    label: 'WILDHOUSE',
+    primary: '#dde6da',
+    primaryRgb: '221, 230, 218',
+    secondary: '#236154',
+    secondaryRgb: '35, 97, 84',
+    accent: '#ff2e8a',
+    accentRgb: '255, 46, 138',
+    scan: 'rgba(255, 46, 138, 0.90)',
+    coreDot: '#ff2e8a',
+    speakingRgb: '255, 46, 138',
+  },
+  canyon: {
+    label: 'SIQ CANYON',
+    primary: '#eadbc8',
+    primaryRgb: '234, 219, 200',
+    secondary: '#6e3f2d',
+    secondaryRgb: '110, 63, 45',
+    accent: '#19d3c5',
+    accentRgb: '25, 211, 197',
+    scan: 'rgba(25, 211, 197, 0.90)',
+    coreDot: '#19d3c5',
+    speakingRgb: '25, 211, 197',
+  },
+  northfall: {
+    label: 'NORTHFALL',
+    primary: '#dce7f0',
+    primaryRgb: '220, 231, 240',
+    secondary: '#5b6d82',
+    secondaryRgb: '91, 109, 130',
+    accent: '#ffd21f',
+    accentRgb: '255, 210, 31',
+    scan: 'rgba(255, 210, 31, 0.92)',
+    coreDot: '#ffd21f',
+    speakingRgb: '255, 210, 31',
+  },
+  emerald: {
+    label: 'EMERALD MATRIX',
+    primary: '#2aff9d',
+    primaryRgb: '42, 255, 157',
+    secondary: '#22e3ff',
+    secondaryRgb: '34, 227, 255',
+    accent: '#7bf5ff',
+    accentRgb: '123, 245, 255',
+    scan: 'rgba(42, 255, 157, 0.85)',
+    coreDot: '#e2fff1',
+    speakingRgb: '42, 255, 157',
+  },
+};
+
+let activeTheme = 'cyan';
 
 const el = (id) => document.getElementById(id);
 
@@ -15,6 +92,7 @@ document.body.dataset.view = IS_ISLAND_VIEW ? 'island' : 'main';
 const standbyView = el('standby-view');
 const mainView = el('main-view');
 const holodeskView = el('holodesk-view');
+const earthView = el('earth-view');
 const islandHud = el('island-hud');
 const reactorWrap = el('reactor-wrap');
 const reactorCanvas = el('reactor-canvas');
@@ -46,6 +124,29 @@ let lastNeuroTelemetry = {
   nowMs: 0,
 };
 let hudFpsFrames = [];
+
+function applyInterfaceTheme(themeId, syncBackend = false) {
+  const th = UI_THEMES[themeId] ? themeId : 'cyan';
+  activeTheme = th;
+  document.body.dataset.theme = th;
+
+  document.querySelectorAll('[data-theme-pick]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.themePick === th);
+  });
+  const tb = el('btn-theme');
+  if (tb) tb.textContent = `THEME: ${th.toUpperCase()}`;
+
+  if (holoScene) holoScene.setTheme(th);
+  if (vision) vision.setHoloTheme(th);
+
+  if (syncBackend) {
+    fetch('/api/hud', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ theme: th }),
+    }).catch(() => {});
+  }
+}
 
 function showHoloToast(text) {
   const t = el('holo-toast');
@@ -101,6 +202,51 @@ const holoScene = IS_ISLAND_VIEW ? null : new HolodeskScene(el('holo-canvas'));
 if (holoScene) holoScene.tick();
 
 const spatialCards = IS_ISLAND_VIEW ? null : new SpatialCardManager(el('spatial-layer'));
+
+const earthCenter = IS_ISLAND_VIEW
+  ? null
+  : new EarthCommandCenter({
+      glHost: el('earth-gl-host'),
+      canvas: el('earth-canvas'),
+      onWeather: (w) => {
+        if (!w) return;
+        const rn = el('earth-region-name');
+        if (rn) rn.textContent = w.country && w.region && w.region !== w.country ? `${w.region}, ${w.country}` : w.region || w.country || 'Earth Sector';
+        const sub = el('earth-weather-sub');
+        if (sub) sub.textContent = `${w.tz_label || 'UTC'} • ${w.desc || 'Active'}`;
+        const st = el('earth-weather-stats');
+        if (st) st.textContent = `${w.temp_c ?? '--'}°C (${w.temp_min_c ?? '--'}~${w.temp_max_c ?? '--'}°) • Hum ${w.humidity ?? '--'}% • Wind ${w.wind_kmh ?? '--'} km/h`;
+        const sun = el('earth-weather-sun');
+        if (sun) sun.textContent = `Sunrise ${w.sunrise || '--:--'} • Sunset ${w.sunset || '--:--'}`;
+        const tz = el('earth-clock-tz');
+        if (tz) tz.textContent = w.tz_label || 'UTC';
+      },
+      onTelemetry: (t) => {
+        const now = new Date();
+        const ck = el('earth-clock-time');
+        if (ck) ck.textContent = now.toTimeString().slice(0, 8);
+        const dt = el('earth-date-line');
+        if (dt) dt.textContent = now.toISOString().slice(0, 10);
+        const cr = el('earth-coords-line');
+        if (cr) cr.textContent = `${t.lat >= 0 ? '+' : ''}${t.lat.toFixed(4)}, ${t.lon >= 0 ? '+' : ''}${t.lon.toFixed(4)}`;
+        const al = el('earth-alt-line');
+        if (al) al.textContent = `ALT ${t.altitudeKm >= 100 ? Math.round(t.altitudeKm).toLocaleString() : t.altitudeKm.toFixed(2)} km • ${String(t.layerMode).toUpperCase()}`;
+        const sq = el('earth-stat-quakes');
+        if (sq) sq.textContent = `QUAKES: ${t.quakesCount}`;
+        const sf = el('earth-stat-flights');
+        if (sf) sf.textContent = `FLIGHTS: ${t.flightsCount}`;
+        const ss = el('earth-stat-sats');
+        if (ss) ss.textContent = `ORBITERS: ${t.satsCount}`;
+        el('btn-earth-blueprint')?.classList.toggle('active', t.layerMode === 'blueprint');
+        el('btn-earth-satellite')?.classList.toggle('active', t.layerMode === 'satellite');
+      },
+      onHoverInfo: (h) => {
+        const hr = el('earth-hover-readout');
+        if (hr) {
+          hr.textContent = h ? `${h.title} — ${h.detail}` : 'Drag to spin/pan • Scroll to zoom • Say "change to satellite view" or "show earthquakes here"';
+        }
+      },
+    });
 
 function handleSigilRecognition(res) {
   const out = el('sigil-result');
@@ -347,6 +493,7 @@ const miniVesselCtx = el('mini-vessel-canvas')?.getContext('2d');
 const miniGlobeCtx = el('mini-globe-canvas')?.getContext('2d');
 
 function drawMiniWidgets(now) {
+  const th = UI_THEMES[activeTheme] || UI_THEMES.cyan;
   const t = now * 0.0014;
   if (miniCoreCtx) {
     const w = 130;
@@ -356,13 +503,13 @@ function drawMiniWidgets(now) {
     miniCoreCtx.translate(w / 2, h / 2);
     for (let r = 0; r < 3; r++) {
       miniCoreCtx.rotate(t * (r % 2 === 0 ? 1 : -1.2));
-      miniCoreCtx.strokeStyle = r === 1 ? '#3b9eff' : '#24e6ff';
+      miniCoreCtx.strokeStyle = r === 1 ? th.accent : th.primary;
       miniCoreCtx.lineWidth = 1.6;
       miniCoreCtx.beginPath();
       miniCoreCtx.ellipse(0, 0, 26 - r * 6, 12 + r * 3, r * 0.6, 0, Math.PI * 2);
       miniCoreCtx.stroke();
     }
-    miniCoreCtx.fillStyle = '#dffbff';
+    miniCoreCtx.fillStyle = th.coreDot;
     miniCoreCtx.beginPath();
     miniCoreCtx.arc(0, 0, 4, 0, Math.PI * 2);
     miniCoreCtx.fill();
@@ -374,7 +521,7 @@ function drawMiniWidgets(now) {
     miniVesselCtx.clearRect(0, 0, w, h);
     miniVesselCtx.save();
     miniVesselCtx.translate(w / 2, h / 2);
-    miniVesselCtx.strokeStyle = '#24e6ff';
+    miniVesselCtx.strokeStyle = th.primary;
     miniVesselCtx.lineWidth = 1.5;
     miniVesselCtx.beginPath();
     miniVesselCtx.moveTo(-42, 0);
@@ -383,7 +530,7 @@ function drawMiniWidgets(now) {
     miniVesselCtx.lineTo(-10, 14);
     miniVesselCtx.closePath();
     miniVesselCtx.stroke();
-    miniVesselCtx.strokeStyle = 'rgba(255, 174, 56, 0.75)';
+    miniVesselCtx.strokeStyle = `rgba(${th.accentRgb}, 0.85)`;
     miniVesselCtx.beginPath();
     miniVesselCtx.moveTo(-18, -22);
     miniVesselCtx.lineTo(6, -6);
@@ -391,7 +538,7 @@ function drawMiniWidgets(now) {
     miniVesselCtx.lineTo(6, 6);
     miniVesselCtx.stroke();
     const scanX = Math.sin(t * 1.8) * 42;
-    miniVesselCtx.strokeStyle = 'rgba(108, 249, 170, 0.75)';
+    miniVesselCtx.strokeStyle = th.scan;
     miniVesselCtx.beginPath();
     miniVesselCtx.moveTo(scanX, -26);
     miniVesselCtx.lineTo(scanX, 26);
@@ -404,16 +551,16 @@ function drawMiniWidgets(now) {
     miniGlobeCtx.clearRect(0, 0, w, h);
     miniGlobeCtx.save();
     miniGlobeCtx.translate(w / 2, h / 2);
-    miniGlobeCtx.strokeStyle = 'rgba(36, 230, 255, 0.72)';
+    miniGlobeCtx.strokeStyle = `rgba(${th.primaryRgb}, 0.78)`;
     miniGlobeCtx.lineWidth = 1.2;
     miniGlobeCtx.beginPath();
     miniGlobeCtx.arc(0, 0, 27, 0, Math.PI * 2);
     miniGlobeCtx.stroke();
-    miniGlobeCtx.strokeStyle = 'rgba(36, 230, 255, 0.25)';
+    miniGlobeCtx.strokeStyle = `rgba(${th.primaryRgb}, 0.28)`;
     miniGlobeCtx.beginPath();
     miniGlobeCtx.arc(0, 0, 17, 0, Math.PI * 2);
     miniGlobeCtx.stroke();
-    miniGlobeCtx.strokeStyle = 'rgba(36, 230, 255, 0.72)';
+    miniGlobeCtx.strokeStyle = `rgba(${th.primaryRgb}, 0.78)`;
     for (let i = 0; i < 3; i++) {
       const rx = Math.abs(Math.cos(t + i * 1.05)) * 27;
       miniGlobeCtx.beginPath();
@@ -426,14 +573,14 @@ function drawMiniWidgets(now) {
     miniGlobeCtx.stroke();
     // Radar sweep hand
     const sw = t * 1.6;
-    miniGlobeCtx.strokeStyle = 'rgba(108, 249, 170, 0.85)';
+    miniGlobeCtx.strokeStyle = th.scan;
     miniGlobeCtx.beginPath();
     miniGlobeCtx.moveTo(0, 0);
     miniGlobeCtx.lineTo(Math.cos(sw) * 26, Math.sin(sw) * 26);
     miniGlobeCtx.stroke();
     const px = Math.cos(t * 1.3) * 14;
     const py = Math.sin(t * 0.9) * 10;
-    miniGlobeCtx.fillStyle = '#ffae38';
+    miniGlobeCtx.fillStyle = th.accent;
     miniGlobeCtx.beginPath();
     miniGlobeCtx.arc(px, py, 2.5, 0, Math.PI * 2);
     miniGlobeCtx.fill();
@@ -446,6 +593,7 @@ function drawReactor() {
   requestAnimationFrame(drawReactor);
   if (!rCtx || currentMode !== 'main' || document.hidden) return;
   const now = performance.now();
+  const th = UI_THEMES[activeTheme] || UI_THEMES.cyan;
   hudFpsFrames.push(now);
   while (hudFpsFrames.length > 24) hudFpsFrames.shift();
   if (hudFpsFrames.length > 2) {
@@ -465,25 +613,34 @@ function drawReactor() {
   const cy = h / 2;
   rCtx.clearRect(0, 0, w, h);
 
-  // Subtle Stark radial plasma aura + rotating sweep sector
+  // Dual-tone Stark radial plasma aura + rotating sweep sector
   const listeningMode = reactorWrap?.classList.contains('listening');
-  const plasmaGrad = rCtx.createRadialGradient(cx, cy, 42, cx, cy, 186 + smoothLevel * 40);
-  plasmaGrad.addColorStop(0, listeningMode ? 'rgba(255, 174, 56, 0.18)' : 'rgba(36, 230, 255, 0.24)');
-  plasmaGrad.addColorStop(0.55, 'rgba(29, 127, 255, 0.14)');
+  const plasmaGrad = rCtx.createRadialGradient(cx, cy, 42, cx, cy, 196 + smoothLevel * 44);
+  plasmaGrad.addColorStop(0, listeningMode ? `rgba(${th.accentRgb}, 0.28)` : `rgba(${th.primaryRgb}, 0.28)`);
+  plasmaGrad.addColorStop(0.55, `rgba(${th.secondaryRgb}, 0.16)`);
   plasmaGrad.addColorStop(1, 'rgba(0, 0, 0, 0)');
   rCtx.fillStyle = plasmaGrad;
   rCtx.beginPath();
-  rCtx.arc(cx, cy, 226, 0, Math.PI * 2);
+  rCtx.arc(cx, cy, 232, 0, Math.PI * 2);
   rCtx.fill();
 
   const sweepAngle = now * 0.0011;
   rCtx.save();
-  rCtx.fillStyle = listeningMode ? 'rgba(255, 174, 56, 0.08)' : 'rgba(36, 230, 255, 0.07)';
+  rCtx.fillStyle = listeningMode ? `rgba(${th.accentRgb}, 0.10)` : `rgba(${th.primaryRgb}, 0.09)`;
   rCtx.beginPath();
   rCtx.moveTo(cx, cy);
-  rCtx.arc(cx, cy, 152, sweepAngle, sweepAngle + 0.55);
+  rCtx.arc(cx, cy, 154, sweepAngle, sweepAngle + 0.55);
   rCtx.closePath();
   rCtx.fill();
+  rCtx.restore();
+
+  // Outer dual-chromatic orbital rim highlight
+  rCtx.save();
+  rCtx.strokeStyle = `rgba(${th.accentRgb}, 0.38)`;
+  rCtx.lineWidth = 1.6;
+  rCtx.beginPath();
+  rCtx.arc(cx, cy, 212, -sweepAngle * 0.7, -sweepAngle * 0.7 + Math.PI * 0.65);
+  rCtx.stroke();
   rCtx.restore();
 
   // Orbital satellite tracking pips
@@ -492,9 +649,9 @@ function drawReactor() {
     const sr = 204;
     const sx = cx + Math.cos(sa) * sr;
     const sy = cy + Math.sin(sa) * sr;
-    rCtx.fillStyle = s === 0 ? '#ffae38' : '#24e6ff';
+    rCtx.fillStyle = s === 0 ? th.accent : th.primary;
     rCtx.beginPath();
-    rCtx.arc(sx, sy, s === 0 ? 3.2 : 2.3, 0, Math.PI * 2);
+    rCtx.arc(sx, sy, s === 0 ? 3.4 : 2.4, 0, Math.PI * 2);
     rCtx.fill();
   }
 
@@ -510,10 +667,12 @@ function drawReactor() {
     const y2 = cy + Math.sin(a) * (baseR + amp);
 
     rCtx.strokeStyle = listeningMode
-      ? `rgba(255, 174, 56, ${0.48 + smoothLevel * 0.5})`
+      ? `rgba(${th.accentRgb}, ${0.55 + smoothLevel * 0.45})`
       : speaking
-      ? `rgba(120, 248, 255, ${0.55 + smoothLevel * 0.45})`
-      : `rgba(36, 230, 255, ${0.36 + smoothLevel * 0.55})`;
+      ? `rgba(${th.speakingRgb}, ${0.62 + smoothLevel * 0.38})`
+      : i % 4 === 0
+      ? `rgba(${th.accentRgb}, ${0.42 + smoothLevel * 0.5})`
+      : `rgba(${th.primaryRgb}, ${0.42 + smoothLevel * 0.5})`;
     rCtx.lineWidth = i % 3 === 0 ? 2.8 : 1.7;
     rCtx.beginPath();
     rCtx.moveTo(x1, y1);
@@ -521,9 +680,9 @@ function drawReactor() {
     rCtx.stroke();
 
     if (i % 6 === 0) {
-      rCtx.fillStyle = '#ffae38';
+      rCtx.fillStyle = th.accent;
       rCtx.beginPath();
-      rCtx.arc(cx + Math.cos(a) * (baseR + amp + 5), cy + Math.sin(a) * (baseR + amp + 5), 1.5, 0, Math.PI * 2);
+      rCtx.arc(cx + Math.cos(a) * (baseR + amp + 5), cy + Math.sin(a) * (baseR + amp + 5), 1.6, 0, Math.PI * 2);
       rCtx.fill();
     }
   }
@@ -621,10 +780,14 @@ function setMode(mode) {
   standbyView.classList.toggle('hidden', mode !== 'standby');
   mainView.classList.toggle('hidden', mode !== 'main');
   holodeskView.classList.toggle('hidden', !visionActive);
+  earthView?.classList.toggle('hidden', mode !== 'earth');
   const mlModal = el('ml-lab-modal');
   if (mlModal && mode === 'island') mlModal.classList.add('hidden');
+  const lifeModal = el('life-hub-modal');
+  if (lifeModal && mode === 'island') lifeModal.classList.add('hidden');
 
   el('btn-holodesk').textContent = mode === 'holodesk' ? 'MAIN HUD' : 'HOLODESK';
+  if (el('btn-earth')) el('btn-earth').textContent = mode === 'earth' ? 'MAIN HUD' : 'EARTH';
   el('btn-all-apps').textContent = mode === 'overlay' ? 'FULL HUD' : 'ALL APPS';
 
   if (window.jarvisDesktop) {
@@ -638,6 +801,9 @@ function setMode(mode) {
 
   if (holoScene) {
     holoScene.setActive(mode === 'holodesk');
+  }
+  if (earthCenter) {
+    earthCenter.setActive(mode === 'earth');
   }
 
   if (vision) {
@@ -1013,7 +1179,25 @@ function connectWS() {
         if (ps && typeof msg.settings.screen_capture_trusted === 'boolean') {
           ps.textContent = msg.settings.screen_capture_trusted ? 'SCR: READY' : 'SCR: OFF';
         }
+        if (msg.settings.hud_theme) applyInterfaceTheme(msg.settings.hud_theme, false);
+        if (msg.settings.timers) renderTimersUI(msg.settings.timers);
+        if (msg.settings.earth_viewport && earthCenter) {
+          const vp = msg.settings.earth_viewport;
+          if (typeof vp.lat === 'number' && typeof vp.lon === 'number') {
+            earthCenter.lat = vp.lat;
+            earthCenter.lon = vp.lon;
+            if (vp.layer_mode) earthCenter.setLayerMode(vp.layer_mode);
+          }
+        }
         if (msg.settings.voice_id) syncVoiceIdUI(msg.settings.voice_id);
+      }
+    } else if (msg.type === 'timers_update') {
+      renderTimersUI(msg.timers || []);
+    } else if (msg.type === 'timer_alert') {
+      renderTimersUI(msg.timers || []);
+      if (!IS_ISLAND_VIEW && msg.text) {
+        appendMessage('jarvis', msg.text, 'TIMER ALERT');
+        if (el('spoken-banner')) el('spoken-banner').textContent = msg.text;
       }
     } else if (msg.type === 'voice_id_status') {
       syncVoiceIdUI(msg);
@@ -1105,6 +1289,28 @@ function connectWS() {
     } else if (msg.type === 'hud_command') {
       if (msg.bring_to_front && !IS_ISLAND_VIEW && window.jarvisDesktop) window.jarvisDesktop.summon();
       if (msg.mode) setMode(msg.mode);
+      if (msg.theme && THEMES_ORDER.includes(msg.theme)) {
+        applyInterfaceTheme(msg.theme, false);
+      }
+      if (earthCenter) {
+        if (msg.earth_layer) earthCenter.setLayerMode(msg.earth_layer);
+        if (msg.earth_focus && typeof msg.earth_focus.lat === 'number') {
+          earthCenter.flyTo(msg.earth_focus.lat, msg.earth_focus.lon, msg.earth_focus.alt || 1600, msg.earth_focus.name || '');
+        }
+        if (typeof msg.earth_quakes === 'boolean') {
+          earthCenter.setToggle('quakes', msg.earth_quakes);
+          el('btn-earth-quakes')?.classList.toggle('active', msg.earth_quakes);
+        }
+        if (typeof msg.earth_flights === 'boolean') {
+          earthCenter.setToggle('flights', msg.earth_flights);
+          el('btn-earth-flights')?.classList.toggle('active', msg.earth_flights);
+        }
+        if (typeof msg.earth_sats === 'boolean') {
+          earthCenter.setToggle('sats', msg.earth_sats);
+          el('btn-earth-sats')?.classList.toggle('active', msg.earth_sats);
+        }
+        if (typeof msg.earth_zoom === 'number') earthCenter.zoomBy(msg.earth_zoom);
+      }
       if (holoScene) {
         if (msg.model_id) selectModel(msg.model_id);
         if (msg.camera_preset) {
@@ -1138,10 +1344,7 @@ function connectWS() {
           }
         }
         if (msg.theme && THEMES_ORDER.includes(msg.theme)) {
-          holoScene.setTheme(msg.theme);
-          if (vision) vision.setHoloTheme(msg.theme);
-          const tb = el('btn-theme');
-          if (tb) tb.textContent = `THEME: ${msg.theme.toUpperCase()}`;
+          applyInterfaceTheme(msg.theme, false);
         }
         if (typeof msg.spatial === 'boolean') setSpatialMode(msg.spatial);
         if (typeof msg.sigil_draw === 'boolean') setSigilDrawMode(msg.sigil_draw);
@@ -1391,12 +1594,19 @@ el('btn-spin')?.addEventListener('click', () => {
 });
 
 el('btn-theme')?.addEventListener('click', () => {
-  if (!holoScene) return;
-  const next = THEMES_ORDER[(THEMES_ORDER.indexOf(holoScene.themeId) + 1) % THEMES_ORDER.length];
-  holoScene.setTheme(next);
-  if (vision) vision.setHoloTheme(next);
-  el('btn-theme').textContent = `THEME: ${next.toUpperCase()}`;
-  showHoloToast(`THEME: ${next.toUpperCase()}`);
+  const cur = holoScene ? holoScene.themeId : activeTheme;
+  const next = THEMES_ORDER[(THEMES_ORDER.indexOf(cur) + 1) % THEMES_ORDER.length];
+  applyInterfaceTheme(next, true);
+  showHoloToast(`THEME: ${(UI_THEMES[next]?.label || next).toUpperCase()}`);
+});
+
+document.querySelectorAll('[data-theme-pick]').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const th = btn.dataset.themePick;
+    if (!th || !UI_THEMES[th]) return;
+    applyInterfaceTheme(th, true);
+    showHoloToast(`PALETTE: ${UI_THEMES[th].label}`);
+  });
 });
 
 el('btn-palm-shields')?.addEventListener('click', () => {
@@ -2023,4 +2233,211 @@ el('btn-run-evals')?.addEventListener('click', async () => {
   el('evals-output').textContent = 'Running AI/ML Evaluation Suite...';
   const r = await fetch('/api/evals', { method: 'POST' });
   el('evals-output').textContent = JSON.stringify(await r.json(), null, 2);
+});
+
+// Earth Command Center & Real-Life Productivity Hub Controls
+function renderTimersUI(timers) {
+  const pill = el('hud-timer-pill');
+  const out = el('life-timers-out');
+  const list = Array.isArray(timers) ? timers : [];
+  if (pill) {
+    if (list.length > 0) {
+      const lead = list[0];
+      pill.textContent = `⏱ ${lead.remaining_text} ${lead.label.slice(0, 12)}`;
+      pill.classList.remove('hidden');
+      pill.classList.add('ok');
+    } else {
+      pill.classList.add('hidden');
+    }
+  }
+  if (out) {
+    out.textContent = list.length
+      ? list.map((t) => `[${t.kind.toUpperCase()}] ${t.label} — ${t.remaining_text} (${t.progress}%)`).join('\n')
+      : 'No active timers.';
+  }
+}
+
+async function refreshProductivityHub() {
+  try {
+    const res = await fetch('/api/productivity/overview');
+    const data = await res.json();
+    renderTimersUI(data.timers || []);
+    const clipOut = el('clipboard-output');
+    if (clipOut) {
+      const clips = data.clipboard || [];
+      clipOut.textContent = clips.length
+        ? clips.map((c, idx) => `${idx + 1}. [${c.ts}] ${c.preview} (${c.chars} chars)`).join('\n')
+        : 'Clipboard ring empty (secrets are automatically skipped).';
+    }
+  } catch {}
+}
+
+el('btn-earth')?.addEventListener('click', () => {
+  fetch('/api/hud', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode: currentMode === 'earth' ? 'main' : 'earth' }),
+  });
+});
+
+el('btn-earth-exit')?.addEventListener('click', () => {
+  fetch('/api/hud', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode: 'main' }),
+  });
+});
+
+el('global-monitor-card')?.addEventListener('click', () => {
+  fetch('/api/hud', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode: 'earth' }),
+  });
+});
+
+el('btn-earth-blueprint')?.addEventListener('click', () => earthCenter?.setLayerMode('blueprint'));
+el('btn-earth-satellite')?.addEventListener('click', () => earthCenter?.setLayerMode('satellite'));
+el('btn-earth-quakes')?.addEventListener('click', () => {
+  if (!earthCenter) return;
+  const next = !earthCenter.showQuakes;
+  earthCenter.setToggle('quakes', next);
+  el('btn-earth-quakes')?.classList.toggle('active', next);
+});
+el('btn-earth-flights')?.addEventListener('click', () => {
+  if (!earthCenter) return;
+  const next = !earthCenter.showFlights;
+  earthCenter.setToggle('flights', next);
+  el('btn-earth-flights')?.classList.toggle('active', next);
+  if (next) earthCenter.refreshFeeds(true);
+});
+el('btn-earth-sats')?.addEventListener('click', () => {
+  if (!earthCenter) return;
+  const next = !earthCenter.showSats;
+  earthCenter.setToggle('sats', next);
+  el('btn-earth-sats')?.classList.toggle('active', next);
+});
+el('btn-earth-zoom-in')?.addEventListener('click', () => earthCenter?.zoomBy(0.55));
+el('btn-earth-zoom-out')?.addEventListener('click', () => earthCenter?.zoomBy(1.75));
+el('btn-earth-reset')?.addEventListener('click', () => earthCenter?.resetView());
+
+document.querySelectorAll('[data-fly]').forEach((btn) => {
+  btn.addEventListener('click', async () => {
+    const q = btn.dataset.fly;
+    if (!q || !earthCenter) return;
+    const res = await fetch(`/api/earth/search?q=${encodeURIComponent(q)}`).then((r) => r.json()).catch(() => null);
+    if (res?.place) earthCenter.flyTo(res.place.lat, res.place.lon, res.place.alt || 1600, res.place.name);
+  });
+});
+
+el('earth-search-form')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const inp = el('earth-search-input');
+  const q = inp?.value?.trim();
+  if (!q || !earthCenter) return;
+  const res = await fetch(`/api/earth/search?q=${encodeURIComponent(q)}`).then((r) => r.json()).catch(() => null);
+  if (res?.place) {
+    earthCenter.flyTo(res.place.lat, res.place.lon, res.place.alt || 1600, res.place.name);
+    if (inp) inp.value = '';
+  } else if (el('earth-hover-readout')) {
+    el('earth-hover-readout').textContent = `Could not resolve location "${q}".`;
+  }
+});
+
+const openLifeHub = () => {
+  el('life-hub-modal')?.classList.remove('hidden');
+  refreshProductivityHub();
+};
+el('btn-life-hub')?.addEventListener('click', openLifeHub);
+el('hud-timer-pill')?.addEventListener('click', openLifeHub);
+el('btn-life-close')?.addEventListener('click', () => el('life-hub-modal')?.classList.add('hidden'));
+
+document.querySelectorAll('[data-quick-timer]').forEach((btn) => {
+  btn.addEventListener('click', async () => {
+    const mins = Number(btn.dataset.quickTimer || 5);
+    const label = btn.dataset.timerLabel || 'Focus Timer';
+    const r = await fetch('/api/productivity/timer', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ action: 'start', seconds: mins * 60, label, kind: mins >= 20 ? 'pomodoro' : 'timer' }),
+    });
+    const d = await r.json();
+    renderTimersUI(d.timers || []);
+  });
+});
+
+el('btn-timer-start')?.addEventListener('click', async () => {
+  const mins = Math.max(1, Number(el('input-timer-mins')?.value || 15));
+  const label = el('input-timer-label')?.value?.trim() || `${mins}m Focus Timer`;
+  const r = await fetch('/api/productivity/timer', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'start', seconds: mins * 60, label, kind: mins >= 20 ? 'pomodoro' : 'timer' }),
+  });
+  const d = await r.json();
+  renderTimersUI(d.timers || []);
+});
+
+el('btn-timer-cancel-all')?.addEventListener('click', async () => {
+  const r = await fetch('/api/productivity/timer', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'cancel', target: 'all' }),
+  });
+  const d = await r.json();
+  renderTimersUI(d.timers || []);
+});
+
+document.querySelectorAll('[data-routine]').forEach((btn) => {
+  btn.addEventListener('click', async () => {
+    const routine = btn.dataset.routine;
+    if (!routine) return;
+    el('life-timers-out').textContent = `Running ${routine}...`;
+    const r = await fetch('/api/productivity/routine', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ routine }),
+    });
+    const d = await r.json();
+    if (d.reply) appendMessage('jarvis', d.reply, `ROUTINE • ${routine.toUpperCase()}`);
+    if (routine === 'earth_watch') el('life-hub-modal')?.classList.add('hidden');
+    refreshProductivityHub();
+  });
+});
+
+el('btn-pim-save')?.addEventListener('click', async () => {
+  const kind = el('select-pim-kind')?.value || 'reminder';
+  const title = el('input-pim-title')?.value?.trim();
+  const mins = Number(el('input-pim-mins')?.value || 60);
+  const body = el('input-pim-body')?.value?.trim() || '';
+  if (!title) return;
+  el('pim-output').textContent = 'Writing to macOS app...';
+  const r = await fetch('/api/productivity/pim', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ kind, title, body, minutes_from_now: mins > 0 ? mins : undefined }),
+  });
+  el('pim-output').textContent = JSON.stringify(await r.json(), null, 2);
+});
+
+el('btn-arxiv-search')?.addEventListener('click', async () => {
+  const q = el('input-arxiv-query')?.value?.trim() || 'multimodal agents';
+  el('arxiv-output').textContent = `Searching ArXiv for "${q}"...`;
+  const r = await fetch(`/api/productivity/arxiv?q=${encodeURIComponent(q)}&max_results=4`);
+  const d = await r.json();
+  if (d.ok && Array.isArray(d.papers) && d.papers.length) {
+    el('arxiv-output').textContent = d.papers.map((p, i) => `${i + 1}. ${p.title} (${p.published})\n   ${p.url}`).join('\n\n');
+  } else {
+    el('arxiv-output').textContent = JSON.stringify(d, null, 2);
+  }
+});
+
+el('btn-clip-refresh')?.addEventListener('click', refreshProductivityHub);
+el('btn-clip-summarize')?.addEventListener('click', () => {
+  el('life-hub-modal')?.classList.add('hidden');
+  sendTextCommand('Read and summarize the key point of my current clipboard concisely.');
+});
+el('btn-fx-quick')?.addEventListener('click', () => {
+  el('life-hub-modal')?.classList.add('hidden');
+  sendTextCommand('Convert 1 USD to INR');
 });
