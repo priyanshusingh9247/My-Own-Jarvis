@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key>
+  <string>com.jarvis.pimhelper</string>
+  <key>CFBundleName</key>
+  <string>mac_pim</string>
+  <key>NSCalendarsUsageDescription</key>
+  <string>J.A.R.V.I.S. reads your Calendar schedule on your request.</string>
+  <key>NSCalendarsFullAccessUsageDescription</key>
+  <string>J.A.R.V.I.S. reads your Calendar events so he can brief you accurately.</string>
+  <key>NSRemindersUsageDescription</key>
+  <string>J.A.R.V.I.S. reads your Reminders tasks on your request.</string>
+  <key>NSRemindersFullAccessUsageDescription</key>
+  <string>J.A.R.V.I.S. reads your Reminders so he can keep you updated.</string>
+</dict>
+</plist>

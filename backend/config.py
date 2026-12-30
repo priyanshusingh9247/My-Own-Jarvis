@@ -1,0 +1,76 @@
+"""Configuration and state persistence for J.A.R.V.I.S."""
+
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+MODELS_DIR = ROOT_DIR / "models"
+RENDERER_DIR = ROOT_DIR / "app" / "renderer"
+CONFIG_PATH = ROOT_DIR / "jarvis_config.json"
+
+
+@dataclass
+class JarvisSettings:
+    ollama_host: str = "http://127.0.0.1:11434"
+    ollama_model: str = "qwen2.5:7b"
+    stt_model: str = "small"
+    stt_language: str = "auto"  # "auto" (EN+HI+Hinglish), "hi", "en"
+    tts_backend: str = "kokoro"  # "kokoro" or "macos_say"
+    tts_voice: str = "bm_george"
+    tts_speed: float = 1.05
+    macos_fallback_voice: str = "Daniel"
+    clap_enabled: bool = True
+    wake_word_enabled: bool = True
+    mic_enabled: bool = True
+    camera_enabled: bool = True
+    clap_peak_threshold: float = 0.28
+    clap_ratio_threshold: float = 5.0
+    location_label: str = "Local Station"
+    owner_name: str = "Priyanshu"
+    voice_lock_enabled: bool = True
+    voice_threshold: float = 0.48
+    server_host: str = "127.0.0.1"
+    server_port: int = 8765
+    extra_voices: list[str] = field(default_factory=lambda: ["bm_george", "bm_lewis", "Daniel"])
+
+
+def load_settings() -> JarvisSettings:
+    defaults = JarvisSettings()
+    if CONFIG_PATH.exists():
+        try:
+            raw = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+            for k, v in raw.items():
+                if hasattr(defaults, k):
+                    setattr(defaults, k, v)
+        except Exception:
+            pass
+    env_host = os.environ.get("OLLAMA_HOST")
+    if env_host:
+        defaults.ollama_host = env_host
+    return defaults
+
+
+def save_settings(settings: JarvisSettings) -> None:
+    payload = json.dumps(asdict(settings), indent=2)
+    CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=str(CONFIG_PATH.parent), prefix=".jarvis_cfg_", suffix=".tmp")
+    try:
+        try:
+            os.fchmod(fd, 0o600)
+        except OSError:
+            pass
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(payload)
+        os.chmod(tmp_name, 0o600)
+        os.replace(tmp_name, CONFIG_PATH)
+    finally:
+        if os.path.exists(tmp_name):
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass

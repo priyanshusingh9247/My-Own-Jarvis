@@ -1,0 +1,35 @@
+# Python & Virtual Environment
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Node / Electron & Generated Vendor Assets (rebuilt via npm postinstall / setup-assets.js)
+node_modules/
+app/renderer/vendor/
+*.log
+npm-debug.log*
+
+# Runtime Secrets, Personal Memory DB, Biometrics, Logs & Local Config
+data/
+jarvis_config.json
+.jarvis_session_token
+.env
+.env.*
+*.db
+*.db-journal
+*.sqlite*
+*.npz
+*.pem
+*.key
+*.p12
+
+# macOS Finder / System Metadata
+.DS_Store
+.AppleDouble
+.LSOverride
+*.swp
+*~

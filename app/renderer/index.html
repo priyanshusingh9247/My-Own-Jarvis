@@ -1,0 +1,635 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>J.A.R.V.I.S.</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body data-mode="main">
+  <div class="bg-grid"></div>
+  <div class="scanlines"></div>
+
+  <!-- Top Header Bar -->
+  <header class="topbar">
+    <div class="topbar-left">
+      <span class="brand-hex">◈</span>
+      <span class="brand-title">J.A.R.V.I.S.</span>
+      <span class="brand-sub" id="model-badge">HOLOGRAM MODULE 3.0</span>
+      <span class="topbar-fps" id="hud-fps">60 FPS</span>
+    </div>
+    <div class="topbar-controls">
+      <button class="hud-btn accent" id="btn-holodesk">HOLODESK</button>
+      <button class="hud-btn accent" id="btn-all-apps" title="Control ALL Mac apps with hand gestures in compact floating overlay (⌘⇧G)">ALL APPS</button>
+      <button class="hud-btn accent" id="btn-island" title="Top-Center Dynamic Notch Pill (⌘⇧I / ⌃⇧I)">NOTCH</button>
+      <button class="hud-btn" id="btn-ml-lab" title="AI/ML Studio: Hybrid RAG, PyTorch Gesture Trainer & Evals">ML LAB</button>
+      <button class="hud-btn" id="btn-lang" title="Speech recognition input language (Jarvis always speaks British English)">HEAR: AUTO</button>
+      <button class="hud-btn" id="btn-mic">MIC: ON</button>
+      <button class="hud-btn" id="btn-camera">CAM: ON</button>
+      <button class="hud-btn" id="btn-clap-sim">CLAP</button>
+      <button class="hud-btn warn" id="btn-stop" title="Stop speaking or active task right now">STOP</button>
+      <button class="hud-btn" id="btn-fullscreen">FULL</button>
+      <button class="hud-btn warn" id="btn-standby">SLEEP</button>
+      <button class="hud-btn" id="btn-hide" title="Hide to Menu Bar (Esc / Cmd+W)">HIDE</button>
+      <button class="hud-btn warn" id="btn-quit" title="Quit J.A.R.V.I.S. (Cmd+Q)">QUIT</button>
+    </div>
+  </header>
+
+  <!-- Standby / Sleep Overlay -->
+  <section id="standby-view" class="view standby-view hidden">
+    <div class="standby-ring" id="btn-wake">
+      <div class="ring ring-1"></div>
+      <div class="ring ring-2"></div>
+      <div class="standby-label">
+        <div class="standby-title">J.A.R.V.I.S. STANDBY</div>
+        <div class="standby-hint">CLAP OR SAY "WAKE UP, JARVIS"</div>
+        <div class="standby-sub">CLICK CORE TO RESUME</div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Main Circular HUD -->
+  <main id="main-view" class="view main-view">
+    <!-- Left Telemetry Column -->
+    <aside class="panel stark-panel left-panel">
+      <div class="clock-block">
+        <div>
+          <div class="clock-time" id="clock-time">--:--</div>
+          <div class="clock-date" id="clock-date">LOADING...</div>
+        </div>
+        <div class="sys-online-tag"><span class="pulse-dot"></span>LINKED</div>
+      </div>
+
+      <div class="section-label">SYSTEM VITALS</div>
+      <div class="radial-row">
+        <div class="radial-gauge">
+          <svg viewBox="0 0 64 64">
+            <circle class="g-track" cx="32" cy="32" r="25" />
+            <circle class="g-arc cyan" id="ring-cpu" cx="32" cy="32" r="25" />
+          </svg>
+          <div class="g-val" id="ring-cpu-txt">0%</div>
+          <div class="g-lbl">CPU</div>
+        </div>
+        <div class="radial-gauge">
+          <svg viewBox="0 0 64 64">
+            <circle class="g-track" cx="32" cy="32" r="25" />
+            <circle class="g-arc blue" id="ring-ram" cx="32" cy="32" r="25" />
+          </svg>
+          <div class="g-val" id="ring-ram-txt">0%</div>
+          <div class="g-lbl">RAM</div>
+        </div>
+        <div class="radial-gauge">
+          <svg viewBox="0 0 64 64">
+            <circle class="g-track" cx="32" cy="32" r="25" />
+            <circle class="g-arc amber" id="ring-batt" cx="32" cy="32" r="25" />
+          </svg>
+          <div class="g-val" id="ring-batt-txt">--</div>
+          <div class="g-lbl">PWR</div>
+        </div>
+      </div>
+
+      <div class="telemetry-grid">
+        <div class="metric-card">
+          <div class="metric-head"><span>CPU LOAD</span><span id="cpu-val">0%</span></div>
+          <div class="bar-track"><div class="bar-fill" id="cpu-bar"></div></div>
+          <div class="core-matrix" id="cpu-cores-strip"></div>
+          <div class="metric-foot" id="cpu-brand">Apple Silicon</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-head"><span>MEMORY</span><span id="ram-val">0 GB</span></div>
+          <div class="bar-track"><div class="bar-fill" id="ram-bar"></div></div>
+          <div class="metric-foot" id="ram-sub">0% allocated</div>
+        </div>
+        <div class="metric-card">
+          <div class="metric-head"><span>STORAGE</span><span id="disk-val">0%</span></div>
+          <div class="bar-track"><div class="bar-fill" id="disk-bar"></div></div>
+          <div class="metric-foot" id="disk-sub">Macintosh HD</div>
+        </div>
+        <div class="metric-card compact-row">
+          <div>
+            <div class="mini-label">POWER</div>
+            <div class="mini-val" id="batt-val">--%</div>
+          </div>
+          <div>
+            <div class="mini-label">NET I/O</div>
+            <div class="mini-val" id="net-val">0 / 0 KB/s</div>
+          </div>
+          <div>
+            <div class="mini-label">FOCUS</div>
+            <div class="mini-val" id="app-val">Jarvis</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="mini-holo-row">
+        <div class="mini-holo-card">
+          <div class="mini-holo-title">CORE HOLOGRAM</div>
+          <canvas id="mini-core-canvas" width="130" height="72"></canvas>
+        </div>
+        <div class="mini-holo-card">
+          <div class="mini-holo-title">SYSTEM VESSEL</div>
+          <canvas id="mini-vessel-canvas" width="130" height="72"></canvas>
+        </div>
+      </div>
+
+      <div class="section-label">VOICE & SENSORS</div>
+      <div class="sensor-pills">
+        <span class="pill" id="pill-stt">STT: LOADING</span>
+        <span class="pill" id="pill-tts">TTS: BRITISH</span>
+        <span class="pill" id="pill-lang">HEAR: AUTO (EN/HI)</span>
+        <span class="pill" id="pill-cam">CAM: ON</span>
+        <span class="pill" id="pill-clap">CLAP: ARMED</span>
+        <span class="pill" id="pill-screen">SCR: READY</span>
+        <span class="pill" id="pill-ax">AX: CHECK</span>
+        <span class="pill clickable" id="pill-apps" title="Click to sync & inspect all connected macOS apps">APPS: SYNC</span>
+        <span class="pill clickable" id="pill-voice-id" title="Click to enroll or configure Priyanshu's exclusive Voice Biometrics">VOICE ID: ENROLL</span>
+      </div>
+    </aside>
+
+    <!-- Center Arc Reactor Core -->
+    <section class="center-stage">
+      <div class="center-corner-hud">
+        <span>MARK VII OS // SECTOR 07</span>
+        <span>NEURAL ENGINE: ON-DEVICE • ZERO CLOUD</span>
+      </div>
+      <div class="core-header-tag">MARK VII NEURAL CORE // TELEMETRY LINKED</div>
+      <div class="reactor-wrap" id="reactor-wrap">
+        <canvas id="reactor-canvas" width="520" height="520"></canvas>
+        <div class="reactor-hud-rings">
+          <svg class="reactor-svg-ticks" viewBox="0 0 360 360" aria-hidden="true">
+            <circle class="tick-outer" cx="180" cy="180" r="172" />
+            <circle class="tick-dash" cx="180" cy="180" r="154" />
+            <path class="quad-arc" d="M 180 18 A 162 162 0 0 1 320 99" />
+            <path class="quad-arc" d="M 180 342 A 162 162 0 0 1 40 261" />
+          </svg>
+          <div class="hud-ring outer"></div>
+          <div class="hud-ring mid"></div>
+          <div class="hud-ring inner"></div>
+        </div>
+        <div class="reactor-core-readout">
+          <div class="core-title">J.A.R.V.I.S.</div>
+          <div class="core-state" id="core-state">ONLINE</div>
+        </div>
+      </div>
+      <div class="eq-bars" id="eq-bars"></div>
+      <div class="spoken-banner" id="spoken-banner">Systems initialized. Clap or speak whenever you are ready, sir.</div>
+      <div class="center-deck">
+        <button class="deck-btn" data-launch-holo="armor">
+          <span class="deck-kicker">3D POINT CLOUD</span>
+          <span class="deck-title">ARMOR SUIT</span>
+        </button>
+        <button class="deck-btn" data-launch-holo="harp">
+          <span class="deck-kicker">2H PINCH SYNTH</span>
+          <span class="deck-title">LASER HARP</span>
+        </button>
+        <button class="deck-btn" data-launch-holo="neuro">
+          <span class="deck-kicker">EMOTION + MRI</span>
+          <span class="deck-title">NEURO BRAIN</span>
+        </button>
+        <button class="deck-btn" id="btn-deck-arcane">
+          <span class="deck-kicker">2H MANDALA FX</span>
+          <span class="deck-title">ARCANE PORTAL</span>
+        </button>
+        <button class="deck-btn" id="btn-deck-spatial">
+          <span class="deck-kicker">AR PINCH UI</span>
+          <span class="deck-title">SPATIAL CARDS</span>
+        </button>
+        <button class="deck-btn" id="btn-deck-sigil">
+          <span class="deck-kicker">$1+$P VISION</span>
+          <span class="deck-title">SIGIL DRAW</span>
+        </button>
+      </div>
+      <div class="center-foot-telemetry" id="center-foot-telemetry">UPLINK: NOMINAL • VOICE: AUTO EN/HI • GESTURES: 5-FINGER + HARP + NEURO + IN-APP SOLVE</div>
+    </section>
+
+    <!-- Right Conversation & Command Column -->
+    <aside class="panel stark-panel right-panel">
+      <div class="global-monitor-card">
+        <div class="gm-meta">
+          <div class="section-label" style="margin-bottom:4px;">GLOBAL MONITOR</div>
+          <div class="weather-line" id="weather-line" style="margin-top:0;">SENSORS: LOCAL TELEMETRY</div>
+          <div class="gm-sub">SATELLITE UPLINK // NOMINAL</div>
+        </div>
+        <canvas id="mini-globe-canvas" width="104" height="68"></canvas>
+      </div>
+      <div class="subsystem-grid">
+        <button class="sub-node" data-sub-action="holodesk"><span class="sub-dot on"></span>HOLODESK 3D</button>
+        <button class="sub-node" data-sub-action="overlay"><span class="sub-dot on" id="sub-ax-dot"></span>ALL-APPS AX</button>
+        <button class="sub-node" data-sub-action="ml"><span class="sub-dot on"></span>PYTORCH MLP</button>
+        <button class="sub-node" data-sub-action="rag"><span class="sub-dot on"></span>HYBRID RAG</button>
+      </div>
+      <div class="workshop-mini-card">
+        <div class="wm-top">
+          <span class="wm-label">WORKSHOP QUEUE</span>
+          <span class="wm-status" id="main-job-status">STANDBY</span>
+        </div>
+        <div class="wm-name" id="main-job-name">Mark VII Servo Mount.stl</div>
+        <div class="bar-track"><div class="bar-fill" id="main-job-bar" style="width: 2%;"></div></div>
+      </div>
+      <div class="panel-head-row">
+        <div class="section-label" style="margin-bottom:0;">CONVERSATION CORE</div>
+        <button class="hud-btn mini" id="btn-clear-chat" title="Clear chat transcript">CLR</button>
+      </div>
+      <div class="chat-log" id="chat-log"></div>
+
+      <div class="quick-chips">
+        <button class="chip" data-cmd="Solve all visible questions on screen, verify all test cases pass, submit and finish.">Solve All + Finish</button>
+        <button class="chip" data-cmd="Inspect my active Mac screen and solve what is shown concisely.">Solve Current</button>
+        <button class="chip" data-cmd="Show Laser Harp in Holodesk">Laser Harp</button>
+        <button class="chip" data-cmd="Show Neuro Brain in Holodesk">Neuro Brain</button>
+        <button class="chip" data-cmd="भाई आज का system status बताओ">System Check</button>
+      </div>
+
+      <form class="cmd-form" id="cmd-form">
+        <input
+          type="text"
+          id="cmd-input"
+          placeholder="Type a command for J.A.R.V.I.S. or speak..."
+          autocomplete="off"
+        />
+        <button type="submit" class="hud-btn accent">SEND</button>
+      </form>
+    </aside>
+  </main>
+
+  <!-- Holodesk AR Webcam + Hand Tracking + 3D View -->
+  <section id="holodesk-view" class="view holodesk-view hidden">
+    <video id="holodesk-video" autoplay playsinline muted></video>
+    <div class="holo-vignette"></div>
+    <canvas id="holo-canvas"></canvas>
+    <canvas id="hand-overlay"></canvas>
+
+    <!-- Tactical HUD Telemetry Reticle + Quick Dock Toggle -->
+    <div class="holo-reticle-bar" id="holo-reticle-bar">
+      <span id="holo-reticle-mode">SECTOR 07 // HOLODESK 3.5</span>
+      <span id="holo-reticle-pose">YAW: 0.0° • PITCH: 0.0° • SCALE: 1.00x</span>
+      <button class="hud-btn mini hidden" id="btn-show-docks">SHOW DOCKS</button>
+    </div>
+
+    <!-- Neuro Affective Brain Top-Left Eye & Axial MRI Strip -->
+    <div id="neuro-top-strip" class="neuro-top-strip hidden">
+      <div class="neuro-strip-head">
+        <span>EYE IR + MRI ARCHIVE</span>
+        <span id="neuro-mri-caption">Z81 AXIAL 117 • R INSULA</span>
+      </div>
+      <canvas id="neuro-eye-canvas" width="212" height="56"></canvas>
+      <canvas id="neuro-mri-canvas" width="212" height="46"></canvas>
+    </div>
+
+    <!-- Floating Air-Tap Targets & Left Control Dock -->
+    <div class="holo-dock holo-left">
+      <div class="panel-head-row" style="margin-bottom:6px;">
+        <div class="holo-panel-title" style="margin-bottom:0;">HOLODESK // CAD & VISION</div>
+        <button class="hud-btn mini" id="btn-toggle-docks" title="Hide side docks for fullscreen AR view">ZEN</button>
+      </div>
+      <div class="holo-status-line">
+        <span>HAND TRACKING:</span>
+        <strong id="hand-state">INITIALIZING CAMERA...</strong>
+      </div>
+      <div class="holo-status-line">
+        <span>GESTURE:</span>
+        <strong id="gesture-state">IDLE</strong>
+      </div>
+      <div class="holo-status-line">
+        <span>NEURAL MLP:</span>
+        <strong id="neural-state">--</strong>
+      </div>
+      <div class="holo-status-line">
+        <span>PIPELINE:</span>
+        <strong id="vision-perf">-- FPS</strong>
+      </div>
+      <div class="finger-bar-dual">
+        <span class="hand-tag">H1</span>
+        <div class="finger-bar" id="finger-bar">
+          <span class="f-pill" data-f="0">T</span>
+          <span class="f-pill" data-f="1">I</span>
+          <span class="f-pill" data-f="2">M</span>
+          <span class="f-pill" data-f="3">R</span>
+          <span class="f-pill" data-f="4">P</span>
+        </div>
+      </div>
+      <div class="finger-bar-dual" style="margin-top:4px;">
+        <span class="hand-tag">H2</span>
+        <div class="finger-bar secondary" id="finger-bar-2">
+          <span class="f-pill" data-f="0">T</span>
+          <span class="f-pill" data-f="1">I</span>
+          <span class="f-pill" data-f="2">M</span>
+          <span class="f-pill" data-f="3">R</span>
+          <span class="f-pill" data-f="4">P</span>
+        </div>
+      </div>
+      <div class="holo-divider"></div>
+      <div class="holo-sub">SCHEMATIC MODEL (14)</div>
+      <div class="holo-btn-group">
+        <button class="holo-tile active" data-model="reactor" data-air-target>ARC REACTOR</button>
+        <button class="holo-tile" data-model="helmet" data-air-target>MK-VII HELMET</button>
+        <button class="holo-tile" data-model="suit" data-air-target>MK-VII EXO-SUIT</button>
+        <button class="holo-tile" data-model="engine" data-air-target>REPULSOR JET</button>
+        <button class="holo-tile" data-model="drone" data-air-target>RECON DRONE</button>
+        <button class="holo-tile" data-model="globe" data-air-target>SAT GLOBE</button>
+        <button class="holo-tile" data-model="dna" data-air-target>QUANTUM DNA</button>
+        <button class="holo-tile" data-model="topology" data-air-target>NEURAL MESH</button>
+        <button class="holo-tile" data-model="transformer" data-air-target>TRANSFORMER AI</button>
+        <button class="holo-tile accent" data-model="armor" data-air-target>ARMOR PARTICLES</button>
+        <button class="holo-tile accent" data-model="harp" data-air-target>LASER HARP</button>
+        <button class="holo-tile accent" data-model="neuro" data-air-target>NEURO BRAIN</button>
+        <button class="holo-tile accent" data-model="arcane" data-air-target>ARCANE PORTAL</button>
+        <button class="holo-tile accent" data-model="particles" data-air-target>SWORDS MATRIX</button>
+      </div>
+      <div class="holo-divider"></div>
+      <div class="holo-sub">SPATIAL AR & SIGIL FX</div>
+      <div class="holo-btn-row" style="margin-bottom: 4px;">
+        <button class="holo-tile" id="btn-palm-shields" data-air-target>PALM SHIELDS</button>
+        <button class="holo-tile" id="btn-spatial" data-air-target>SPATIAL CARDS</button>
+      </div>
+      <div class="holo-btn-row" style="margin-bottom: 4px;">
+        <button class="holo-tile accent" id="btn-sigil-draw" data-air-target>SIGIL AIR DRAW</button>
+        <button class="holo-tile active" id="btn-webcam-bg" data-air-target>WEBCAM BG: ON</button>
+      </div>
+      <div class="holo-divider"></div>
+      <div class="holo-sub">CAD VIEWS & PROJECTION</div>
+      <div class="cad-views">
+        <button class="holo-tile" data-cam-preset="iso" data-air-target>ISO</button>
+        <button class="holo-tile" data-cam-preset="top" data-air-target>TOP</button>
+        <button class="holo-tile" data-cam-preset="front" data-air-target>FRONT</button>
+        <button class="holo-tile" data-cam-preset="side" data-air-target>SIDE</button>
+      </div>
+      <div class="explode-slider-row">
+        <span>EXPLODE</span>
+        <input type="range" id="slider-explode" min="0" max="150" value="0" />
+        <strong id="explode-val">0%</strong>
+      </div>
+      <div class="holo-btn-row" style="margin-top: 4px;">
+        <button class="holo-tile" id="btn-explode" data-air-target>EXPLODE</button>
+        <button class="holo-tile" id="btn-wireframe" data-air-target>WIREFRAME</button>
+      </div>
+      <div class="holo-btn-row" style="margin-top: 4px;">
+        <button class="holo-tile" id="btn-scan" data-air-target>X-RAY SCAN</button>
+        <button class="holo-tile" id="btn-axes" data-air-target>CAD AXES</button>
+      </div>
+      <div class="holo-btn-row" style="margin-top: 4px;">
+        <button class="holo-tile active" id="btn-spin" data-air-target>SPIN: ON</button>
+        <button class="holo-tile" id="btn-theme" data-air-target>THEME: CYAN</button>
+      </div>
+      <div class="holo-btn-row" style="margin-top: 4px;">
+        <button class="holo-tile" id="btn-reset-holo" data-air-target>RESET VIEW</button>
+        <button class="holo-tile active" id="btn-holo-cam" data-air-target>CAM: ON</button>
+      </div>
+      <div class="holo-btn-row" style="margin-top: 4px;">
+        <button class="holo-tile accent" id="btn-holo-overlay" data-air-target style="grid-column: span 2;">ALL-APPS GESTURE MODE</button>
+      </div>
+      <div class="holo-gesture-guide">
+        <div>• <b>1☝️/I-Pinch</b>: Cursor/Rotate • <b>M/R/P-Pinch</b>: Pan/Explode/Job</div>
+        <div>• <b>2✌️/3☝️/4☝️/5🖐️</b>: Wire/Explode/Shot/Swipe Model</div>
+        <div>• <b>🤟/👍👎/🤘/✊/🤙</b>: Theme/Vol/Play/Reset/Exit</div>
+        <div>• <b>2H</b>: Pinch Zoom+Roll • Palms Explode • ✌️✌️ Scan • ✊✊ Reset</div>
+      </div>
+    </div>
+
+    <!-- Floating Right Job, Part Inspector & Voice Monitor Dock -->
+    <div class="holo-dock holo-right">
+      <div id="cad-inspector-wrap">
+        <div class="holo-panel-title">COMPONENT DIAGNOSTICS</div>
+        <div class="part-inspector" id="holo-part-inspector">
+          <div class="part-name" id="holo-part-name">POINT OR HOVER ANY PART</div>
+          <div class="part-spec" id="holo-part-spec">3D RAYCAST TELEMETRY READY</div>
+          <div class="part-metrics" id="holo-part-metrics">DIM: -- • POS: --</div>
+        </div>
+        <div class="holo-divider"></div>
+        <div class="holo-panel-title">WORKSHOP MONITOR</div>
+        <div id="holo-jobs-list" class="holo-jobs-list"></div>
+        <div class="holo-btn-row" style="margin-top: 8px;">
+          <button class="holo-tile accent" id="btn-start-job" data-air-target>SEND JOB</button>
+          <button class="holo-tile" id="btn-holo-snap" data-air-target>CAPTURE SNAP</button>
+        </div>
+      </div>
+
+      <div id="harp-live-card" class="hidden">
+        <div class="holo-panel-title">LIVE TRACKING // LASER HARP</div>
+        <div class="harp-meta-line" id="harp-live-meta">hands 0 | points 0 | strings 0</div>
+        <pre class="harp-live-log" id="harp-live-log">&gt; pinch both hands to pull a string
+&gt; release to pin musical frequency beam
+&gt; flick across strings to play chords</pre>
+      </div>
+
+      <div id="neuro-right-cards" class="hidden">
+        <div class="panel-head-row" style="margin-bottom:4px;">
+          <div class="holo-panel-title" style="margin-bottom:0;">EMOTION // CORTICAL MAP</div>
+          <button class="hud-btn mini active" id="btn-neuro-auto" data-air-target>AUTO FACE: ON</button>
+        </div>
+        <div class="neuro-emotion-card">
+          <div class="neuro-emo-headline">
+            <strong id="neuro-emotion-name">Disgust</strong>
+            <span id="neuro-emotion-conf">92%</span>
+          </div>
+          <div class="neuro-emo-region" id="neuro-emotion-region">Regions: R insula (gross proxy)</div>
+          <div class="neuro-emo-pills">
+            <button class="holo-tile" data-neuro-emotion="neutral" data-air-target>NEUTRAL</button>
+            <button class="holo-tile" data-neuro-emotion="happiness" data-air-target>HAPPY</button>
+            <button class="holo-tile" data-neuro-emotion="sadness" data-air-target>SAD</button>
+            <button class="holo-tile" data-neuro-emotion="fear" data-air-target>FEAR</button>
+            <button class="holo-tile" data-neuro-emotion="anger" data-air-target>ANGER</button>
+            <button class="holo-tile active" data-neuro-emotion="disgust" data-air-target>DISGUST</button>
+            <button class="holo-tile" data-neuro-emotion="surprise" data-air-target>SURPRISE</button>
+          </div>
+        </div>
+        <div class="holo-divider"></div>
+        <div class="holo-panel-title">NEURO LIVE // GAZE &amp; CORTEX</div>
+        <div class="neuro-metrics-grid" id="neuro-metrics-grid">
+          <span>Pupil L/R: <b id="nm-pupil">5.41 / 5.44</b></span>
+          <span>Blinks: <b id="nm-blinks">1790</b></span>
+          <span>Gaze XY: <b id="nm-gaze">0.56 / 0.58</b></span>
+          <span>Fixation: <b id="nm-fix">352ms</b></span>
+          <span>Saccades: <b id="nm-sacc">25/m</b></span>
+          <span>State: <b id="nm-state">fixation</b></span>
+        </div>
+        <div class="neuro-cortex-bars" id="neuro-cortex-bars"></div>
+      </div>
+
+      <div class="holo-btn-row" style="margin-top: 7px;">
+        <button class="holo-tile active" id="btn-mac-gestures" data-air-target>MAC GEST: ON</button>
+        <button class="holo-tile warn" id="btn-exit-holodesk" data-air-target>EXIT HOLODESK</button>
+      </div>
+      <div id="ax-holo-banner" class="ax-banner hidden" style="margin-top: 8px;">
+        <span>Mac cursor access off</span>
+        <button id="btn-ax-holo-grant" class="hud-btn warn">ALLOW</button>
+      </div>
+      <div class="holo-divider"></div>
+      <div class="holo-sub">JARVIS VOICE & CMD LINK</div>
+      <div class="holo-transcript" id="holo-transcript">Say or run any command: "Show Armor", "Explode", "Open Safari", or shell commands.</div>
+      <form class="holo-cmd-form" id="holo-cmd-form">
+        <input type="text" id="holo-cmd-input" placeholder="Command Jarvis inside Holodesk..." autocomplete="off" />
+        <button type="submit" class="hud-btn accent mini" data-air-target>RUN</button>
+      </form>
+      <div id="sigil-lab-card" class="sigil-lab hidden">
+        <div class="holo-divider"></div>
+        <div class="holo-panel-title" style="margin-bottom:6px;">SIGIL AIR RECOGNIZER</div>
+        <div class="sigil-preview-row">
+          <svg class="sigil-svg" viewBox="0 0 100 100"><path id="sigil-guide-path" d="" /></svg>
+          <div class="sigil-info">
+            <div class="sigil-target-name" id="sigil-target-name">CIRCLE</div>
+            <div class="sigil-target-fx" id="sigil-target-fx">FX: ARC HALO CROWN</div>
+            <div class="sigil-hint" id="sigil-hint">Pinch thumb+index, draw shape, release</div>
+          </div>
+        </div>
+        <div class="sigil-result" id="sigil-result">Ready to draw in the air...</div>
+        <div class="holo-btn-row" style="margin-top:6px;">
+          <button class="holo-tile" id="btn-sigil-prev" data-air-target>PREV</button>
+          <button class="holo-tile" id="btn-sigil-next" data-air-target>NEXT</button>
+        </div>
+        <div class="holo-btn-row" style="margin-top:6px;">
+          <button class="holo-tile accent" id="btn-sigil-save" data-air-target style="grid-column: span 2;">SAVE MY STROKE STYLE</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Interactive Spatial Cards Layer -->
+    <div id="spatial-layer" class="spatial-layer hidden"></div>
+
+    <!-- Iron Man Armor Particle HUD Status -->
+    <div id="armor-hud-badge" class="armor-hud-badge hidden">
+      <div class="armor-hud-stats" id="armor-hud-stats">PARTS: 19 • DETACHED: 0 • STATE: READY</div>
+      <div class="armor-hud-help">Pinch = Detach Part • Release Near Suit = Snap • Fist Hold -> Open Palm = BLAST! • Open Hand = Rotate</div>
+      <button class="hud-btn mini accent" id="btn-armor-reset" data-air-target>RESET SUIT</button>
+    </div>
+
+    <!-- Laser Harp Floating Action Strip -->
+    <div id="harp-hud-badge" class="armor-hud-badge hidden">
+      <div class="armor-hud-stats" id="harp-hud-stats">STRINGS: 4 • NOTE: C4 • 2H PINCH SYNTH</div>
+      <div class="armor-hud-help">2H Pinch Pull = New String • Flick Tip = Play Note</div>
+      <button class="hud-btn mini accent" id="btn-harp-chord" data-air-target>CHORD</button>
+      <button class="hud-btn mini warn" id="btn-harp-clear" data-air-target>CLEAR</button>
+      <button class="hud-btn mini active" id="btn-harp-audio" data-air-target>AUDIO: ON</button>
+    </div>
+
+    <!-- Gesture Feedback Toast -->
+    <div id="holo-toast" class="holo-toast hidden">GESTURE READY</div>
+
+    <!-- Floating All-Apps Gesture Overlay Compact HUD -->
+    <div id="overlay-hud" class="overlay-hud hidden">
+      <div class="overlay-row">
+        <span class="overlay-badge" id="overlay-gesture">READY</span>
+        <div class="finger-bar compact" id="overlay-fingers">
+          <span class="f-pill" data-f="0">T</span>
+          <span class="f-pill" data-f="1">I</span>
+          <span class="f-pill" data-f="2">M</span>
+          <span class="f-pill" data-f="3">R</span>
+          <span class="f-pill" data-f="4">P</span>
+        </div>
+      </div>
+      <div class="overlay-hint">1☝️ Cursor • 👌 Click/Drag • Mid R-Click • Ring/Pinky Back/Fwd • ✌️ Scroll</div>
+      <div id="ax-banner" class="ax-banner hidden">
+        <span>Accessibility needed for cursor</span>
+        <button id="btn-ax-grant" class="hud-btn warn">ALLOW</button>
+      </div>
+    </div>
+
+    <!-- Air Cursor Reticle -->
+    <div id="air-cursor" class="air-cursor hidden">
+      <div class="air-cursor-ring"></div>
+      <div class="air-cursor-dot"></div>
+    </div>
+  </section>
+
+  <!-- Top-Center Dynamic Notch Island Pill -->
+  <section id="island-hud" class="island-hud hidden">
+    <div class="island-top">
+      <span class="brand-dot"></span>
+      <form class="island-form" id="island-form">
+        <input type="text" id="island-input" placeholder="Ask Jarvis, solve screen, or draft email..." autocomplete="off" />
+      </form>
+      <button class="hud-btn accent" id="btn-island-solve" title="Solve homework, error, or question on screen (⌥S / ⌃⇧S)">SOLVE</button>
+      <button class="hud-btn" id="btn-island-email" title="Draft an email">EMAIL</button>
+      <button class="hud-btn" id="btn-island-mic" title="Toggle voice mic">MIC</button>
+      <button class="hud-btn warn" id="btn-island-stop" title="Stop speaking">STOP</button>
+      <button class="hud-btn" id="btn-island-full" title="Return to Full HUD">HUD</button>
+    </div>
+    <div class="island-drawer hidden" id="island-drawer">
+      <div class="island-reply" id="island-reply">Ready, sir.</div>
+      <div class="island-drawer-actions">
+        <button class="hud-btn mini" id="btn-island-copy" title="Copy answer">COPY</button>
+        <button class="hud-btn mini warn" id="btn-island-collapse">MIN</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- AI / ML Student Lab Modal -->
+  <section id="ml-lab-modal" class="ml-modal hidden">
+    <div class="ml-dialog">
+      <div class="ml-header">
+        <span>J.A.R.V.I.S. // AI & ML ENGINEERING LAB</span>
+        <button class="hud-btn warn" id="btn-ml-close">CLOSE</button>
+      </div>
+      <div class="ml-grid">
+        <div class="ml-card">
+          <div class="holo-sub">HYBRID RAG (BM25 + COSINE + RRF) & EPISODIC MEMORY</div>
+          <div class="ml-meta" id="rag-stats">Loading memory stats...</div>
+          <div class="ml-row">
+            <input type="text" id="input-rag-path" value="." placeholder="Folder/file path to index" />
+            <button class="hud-btn accent" id="btn-rag-index">INDEX PATH</button>
+          </div>
+          <div class="ml-row">
+            <input type="text" id="input-mem-fact" placeholder="Remember a fact (e.g. My GPU thesis uses PyTorch)" />
+            <button class="hud-btn" id="btn-mem-save">REMEMBER</button>
+          </div>
+          <div class="ml-row">
+            <input type="text" id="input-mem-search" placeholder="Search Hybrid RAG..." />
+            <button class="hud-btn accent" id="btn-mem-search">SEARCH RRF</button>
+          </div>
+          <pre class="ml-out" id="rag-output">Ready.</pre>
+
+          <div class="holo-divider"></div>
+          <div class="holo-sub">OWNER VOICE BIOMETRICS (PRIYANSHU ONLY)</div>
+          <div class="ml-meta" id="voice-id-status">Checking voiceprint status...</div>
+          <div class="ml-row">
+            <button class="hud-btn accent" id="btn-voice-enroll">CAPTURE SAMPLE (3.2s)</button>
+            <button class="hud-btn" id="btn-voice-test">TEST VERIFY</button>
+            <button class="hud-btn" id="btn-voice-toggle">LOCK: ON</button>
+            <button class="hud-btn warn" id="btn-voice-reset">RESET</button>
+          </div>
+          <pre class="ml-out" id="voice-id-output">Record 2-3 short sentences so Jarvis responds exclusively to Priyanshu's voice.</pre>
+        </div>
+
+        <div class="ml-card">
+          <div class="holo-sub">PYTORCH GESTURE MLP STUDIO (MPS/CPU -> JS 60FPS)</div>
+          <div class="ml-row">
+            <select id="select-gesture-label">
+              <option value="open_palm">open_palm</option>
+              <option value="fist">fist</option>
+              <option value="index_point">index_point</option>
+              <option value="peace">peace</option>
+              <option value="three_fingers">three_fingers</option>
+              <option value="four_fingers">four_fingers</option>
+              <option value="thumbs_up">thumbs_up</option>
+              <option value="thumbs_down">thumbs_down</option>
+              <option value="horns">horns</option>
+              <option value="shaka">shaka</option>
+              <option value="pinch_index">pinch_index</option>
+              <option value="pinch_middle">pinch_middle</option>
+            </select>
+            <button class="hud-btn" id="btn-record-sample">CAPTURE HAND</button>
+            <button class="hud-btn accent" id="btn-train-gesture">TRAIN PYTORCH</button>
+          </div>
+          <pre class="ml-out" id="gesture-ml-output">Loading model metrics...</pre>
+
+          <div class="holo-divider"></div>
+          <div class="holo-sub">AUTOMATED AI/ML EVALUATION HARNESS</div>
+          <div class="ml-row">
+            <button class="hud-btn accent" id="btn-run-evals">RUN EVAL SUITE</button>
+          </div>
+          <pre class="ml-out" id="evals-output">Click Run Eval Suite to test NLU, Stop/VAD, Hybrid RAG & GestureNet.</pre>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "/vendor/three/three.module.js"
+      }
+    }
+  </script>
+  <script type="module" src="/hud.js"></script>
+</body>
+</html>

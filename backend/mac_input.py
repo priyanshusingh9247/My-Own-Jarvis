@@ -1,0 +1,499 @@
+"""Native macOS CoreGraphics pointer, scroll, and OS gesture controller."""
+
+from __future__ import annotations
+
+import ctypes
+import re
+import subprocess
+import time
+from typing import Any
+
+from backend.security import escape_applescript_str
+from backend.telemetry import _active_app, get_target_external_app, is_self_app
+
+
+class _CGPoint(ctypes.Structure):
+    _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double)]
+
+
+class _CGSize(ctypes.Structure):
+    _fields_ = [("width", ctypes.c_double), ("height", ctypes.c_double)]
+
+
+class _CGRect(ctypes.Structure):
+    _fields_ = [("origin", _CGPoint), ("size", _CGSize)]
+
+
+_cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+_ax = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+_cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+
+_cg.CGMainDisplayID.restype = ctypes.c_uint32
+_cg.CGDisplayBounds.argtypes = [ctypes.c_uint32]
+_cg.CGDisplayBounds.restype = _CGRect
+
+_cg.CGEventCreateMouseEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint32, _CGPoint, ctypes.c_uint32]
+_cg.CGEventCreateMouseEvent.restype = ctypes.c_void_p
+_cg.CGEventCreateScrollWheelEvent.argtypes = [
+    ctypes.c_void_p,
+    ctypes.c_uint32,
+    ctypes.c_uint32,
+    ctypes.c_int32,
+    ctypes.c_int32,
+]
+_cg.CGEventCreateScrollWheelEvent.restype = ctypes.c_void_p
+_cg.CGEventCreateKeyboardEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint16, ctypes.c_bool]
+_cg.CGEventCreateKeyboardEvent.restype = ctypes.c_void_p
+_cg.CGEventKeyboardSetUnicodeString.argtypes = [
+    ctypes.c_void_p,
+    ctypes.c_ulong,
+    ctypes.POINTER(ctypes.c_uint16),
+]
+_cg.CGEventKeyboardSetUnicodeString.restype = None
+_cg.CGEventSetFlags.argtypes = [ctypes.c_void_p, ctypes.c_uint64]
+_cg.CGEventSetIntegerValueField.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int64]
+_cg.CGEventPost.argtypes = [ctypes.c_uint32, ctypes.c_void_p]
+_cg.CFRelease.argtypes = [ctypes.c_void_p]
+_cg.CGPreflightScreenCaptureAccess.restype = ctypes.c_bool
+
+_ax.AXIsProcessTrusted.restype = ctypes.c_bool
+_ax.AXIsProcessTrustedWithOptions.argtypes = [ctypes.c_void_p]
+_ax.AXIsProcessTrustedWithOptions.restype = ctypes.c_bool
+
+_cf.CFDictionaryCreate.argtypes = [
+    ctypes.c_void_p,
+    ctypes.POINTER(ctypes.c_void_p),
+    ctypes.POINTER(ctypes.c_void_p),
+    ctypes.c_long,
+    ctypes.c_void_p,
+    ctypes.c_void_p,
+]
+_cf.CFDictionaryCreate.restype = ctypes.c_void_p
+
+kCGHIDEventTap = 0
+kCGEventLeftMouseDown = 1
+kCGEventLeftMouseUp = 2
+kCGEventRightMouseDown = 3
+kCGEventRightMouseUp = 4
+kCGEventMouseMoved = 5
+kCGEventLeftMouseDragged = 6
+kCGScrollEventUnitPixel = 0
+kCGMouseEventClickState = 1
+
+kCGEventFlagMaskControl = 0x00040000
+kCGEventFlagMaskShift = 0x00020000
+kCGEventFlagMaskCommand = 0x00100000
+
+
+class MacInputController:
+    """Drives macOS mouse pointer, drags, clicks, scroll, and app shortcuts across all apps."""
+
+    def __init__(self) -> None:
+        self._dragging = False
+        self._last_pos = (0.0, 0.0)
+
+    def display_bounds(self) -> tuple[float, float, float, float]:
+        rect = _cg.CGDisplayBounds(_cg.CGMainDisplayID())
+        return (rect.origin.x, rect.origin.y, rect.size.width, rect.size.height)
+
+    def is_trusted(self) -> bool:
+        try:
+            return bool(_ax.AXIsProcessTrusted())
+        except Exception:
+            return False
+
+    def is_screen_capture_trusted(self) -> bool:
+        """Return whether macOS Screen Recording permission is currently granted."""
+        try:
+            return bool(_cg.CGPreflightScreenCaptureAccess())
+        except Exception:
+            return False
+
+    def prompt_accessibility(self) -> bool:
+        """Open Apple's official Accessibility permission prompt / System Settings pane."""
+        trusted = self.is_trusted()
+        if trusted:
+            return True
+        try:
+            key = ctypes.c_void_p.in_dll(_ax, "kAXTrustedCheckOptionPrompt")
+            val = ctypes.c_void_p.in_dll(_cf, "kCFBooleanTrue")
+            keys = (ctypes.c_void_p * 1)(key)
+            vals = (ctypes.c_void_p * 1)(val)
+            opts = _cf.CFDictionaryCreate(None, keys, vals, 1, None, None)
+            if opts:
+                trusted = bool(_ax.AXIsProcessTrustedWithOptions(opts))
+                _cg.CFRelease(opts)
+        except Exception:
+            pass
+        if not trusted:
+            subprocess.Popen(
+                ["open", "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
+        return trusted
+
+    def _norm_to_point(self, nx: float, ny: float) -> _CGPoint:
+        ox, oy, w, h = self.display_bounds()
+        cx = ox + max(0.0, min(1.0, float(nx))) * max(1.0, w - 1.0)
+        cy = oy + max(0.0, min(1.0, float(ny))) * max(1.0, h - 1.0)
+        self._last_pos = (cx, cy)
+        return _CGPoint(cx, cy)
+
+    def move(self, nx: float, ny: float, dragging: bool | None = None) -> None:
+        if dragging is not None:
+            self._dragging = dragging
+        pt = self._norm_to_point(nx, ny)
+        ev_type = kCGEventLeftMouseDragged if self._dragging else kCGEventMouseMoved
+        ev = _cg.CGEventCreateMouseEvent(None, ev_type, pt, 0)
+        if ev:
+            _cg.CGEventPost(kCGHIDEventTap, ev)
+            _cg.CFRelease(ev)
+
+    def mouse_down(self, nx: float, ny: float, click_count: int = 1) -> None:
+        self._dragging = True
+        pt = self._norm_to_point(nx, ny)
+        mv = _cg.CGEventCreateMouseEvent(None, kCGEventMouseMoved, pt, 0)
+        if mv:
+            _cg.CGEventPost(kCGHIDEventTap, mv)
+            _cg.CFRelease(mv)
+        ev = _cg.CGEventCreateMouseEvent(None, kCGEventLeftMouseDown, pt, 0)
+        if ev:
+            _cg.CGEventSetIntegerValueField(ev, kCGMouseEventClickState, int(click_count))
+            _cg.CGEventPost(kCGHIDEventTap, ev)
+            _cg.CFRelease(ev)
+
+    def mouse_up(self, nx: float, ny: float, click_count: int = 1) -> None:
+        self._dragging = False
+        pt = self._norm_to_point(nx, ny)
+        ev = _cg.CGEventCreateMouseEvent(None, kCGEventLeftMouseUp, pt, 0)
+        if ev:
+            _cg.CGEventSetIntegerValueField(ev, kCGMouseEventClickState, int(click_count))
+            _cg.CGEventPost(kCGHIDEventTap, ev)
+            _cg.CFRelease(ev)
+
+    def click(self, nx: float, ny: float, count: int = 1) -> None:
+        pt = self._norm_to_point(nx, ny)
+        mv = _cg.CGEventCreateMouseEvent(None, kCGEventMouseMoved, pt, 0)
+        if mv:
+            _cg.CGEventPost(kCGHIDEventTap, mv)
+            _cg.CFRelease(mv)
+        time.sleep(0.008)
+        for idx in range(1, max(1, count) + 1):
+            ev_down = _cg.CGEventCreateMouseEvent(None, kCGEventLeftMouseDown, pt, 0)
+            if ev_down:
+                _cg.CGEventSetIntegerValueField(ev_down, kCGMouseEventClickState, idx)
+                _cg.CGEventPost(kCGHIDEventTap, ev_down)
+                _cg.CFRelease(ev_down)
+            time.sleep(0.028)
+            ev_up = _cg.CGEventCreateMouseEvent(None, kCGEventLeftMouseUp, pt, 0)
+            if ev_up:
+                _cg.CGEventSetIntegerValueField(ev_up, kCGMouseEventClickState, idx)
+                _cg.CGEventPost(kCGHIDEventTap, ev_up)
+                _cg.CFRelease(ev_up)
+            if idx < count:
+                time.sleep(0.035)
+        self._dragging = False
+
+    def click_abs(self, x: float, y: float, count: int = 1) -> None:
+        """Click an exact macOS global logical point coordinate."""
+        ox, oy, w, h = self.display_bounds()
+        cx = max(ox + 2.0, min(ox + w - 2.0, float(x)))
+        cy = max(oy + 2.0, min(oy + h - 2.0, float(y)))
+        pt = _CGPoint(cx, cy)
+        self._last_pos = (cx, cy)
+        mv = _cg.CGEventCreateMouseEvent(None, kCGEventMouseMoved, pt, 0)
+        if mv:
+            _cg.CGEventPost(kCGHIDEventTap, mv)
+            _cg.CFRelease(mv)
+        time.sleep(0.01)
+        for idx in range(1, max(1, count) + 1):
+            ev_down = _cg.CGEventCreateMouseEvent(None, kCGEventLeftMouseDown, pt, 0)
+            if ev_down:
+                _cg.CGEventSetIntegerValueField(ev_down, kCGMouseEventClickState, idx)
+                _cg.CGEventPost(kCGHIDEventTap, ev_down)
+                _cg.CFRelease(ev_down)
+            time.sleep(0.03)
+            ev_up = _cg.CGEventCreateMouseEvent(None, kCGEventLeftMouseUp, pt, 0)
+            if ev_up:
+                _cg.CGEventSetIntegerValueField(ev_up, kCGMouseEventClickState, idx)
+                _cg.CGEventPost(kCGHIDEventTap, ev_up)
+                _cg.CFRelease(ev_up)
+            if idx < count:
+                time.sleep(0.035)
+        self._dragging = False
+
+    def right_click(self, nx: float, ny: float) -> None:
+        pt = self._norm_to_point(nx, ny)
+        mv = _cg.CGEventCreateMouseEvent(None, kCGEventMouseMoved, pt, 0)
+        if mv:
+            _cg.CGEventPost(kCGHIDEventTap, mv)
+            _cg.CFRelease(mv)
+        time.sleep(0.008)
+        ev_down = _cg.CGEventCreateMouseEvent(None, kCGEventRightMouseDown, pt, 1)
+        if ev_down:
+            _cg.CGEventPost(kCGHIDEventTap, ev_down)
+            _cg.CFRelease(ev_down)
+        time.sleep(0.024)
+        ev_up = _cg.CGEventCreateMouseEvent(None, kCGEventRightMouseUp, pt, 1)
+        if ev_up:
+            _cg.CGEventPost(kCGHIDEventTap, ev_up)
+            _cg.CFRelease(ev_up)
+
+    def scroll(self, dx: int, dy: int) -> None:
+        if dx == 0 and dy == 0:
+            return
+        ev = _cg.CGEventCreateScrollWheelEvent(None, kCGScrollEventUnitPixel, 2, int(dy), int(dx))
+        if ev:
+            _cg.CGEventPost(kCGHIDEventTap, ev)
+            _cg.CFRelease(ev)
+
+    def key_combo(self, keycode: int, flags: int = 0) -> None:
+        for idx, down in enumerate((True, False)):
+            ev = _cg.CGEventCreateKeyboardEvent(None, int(keycode), down)
+            if ev:
+                if flags:
+                    _cg.CGEventSetFlags(ev, int(flags))
+                _cg.CGEventPost(kCGHIDEventTap, ev)
+                _cg.CFRelease(ev)
+            if idx == 0:
+                time.sleep(0.015)
+
+    def activate_app(self, app_name: str | None) -> bool:
+        """Bring the target external macOS app process back to focus safely."""
+        if not app_name or is_self_app(app_name):
+            return False
+        clean_name = str(app_name).strip()
+        if not clean_name or len(clean_name) > 120 or clean_name.startswith("-") or re.search(r"[\r\n\x00]", clean_name):
+            return False
+        safe_name = escape_applescript_str(clean_name)
+        script = f'tell application "System Events" to set frontmost of application process "{safe_name}" to true'
+        res = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=2, check=False)
+        if res.returncode != 0:
+            res = subprocess.run(["open", "-a", clean_name], capture_output=True, text=True, timeout=2, check=False)
+        time.sleep(0.24)
+        return res.returncode == 0
+
+    def _emit_unicode_char(self, ch: str) -> None:
+        raw_u16 = ch.encode("utf-16-le")
+        count = max(1, len(raw_u16) // 2)
+        buf = (ctypes.c_uint16 * count).from_buffer_copy(raw_u16)
+        for down in (True, False):
+            ev = _cg.CGEventCreateKeyboardEvent(None, 0, down)
+            if ev:
+                _cg.CGEventKeyboardSetUnicodeString(ev, count, buf)
+                _cg.CGEventPost(kCGHIDEventTap, ev)
+                _cg.CFRelease(ev)
+            time.sleep(0.002)
+
+    def _clear_new_line_auto_indent(self) -> None:
+        """Reset cursor on a freshly created line back to Column 0 without touching newlines."""
+        self.key_combo(123, kCGEventFlagMaskCommand)
+        time.sleep(0.005)
+        self.key_combo(123, kCGEventFlagMaskCommand)
+        time.sleep(0.005)
+        self.key_combo(124, kCGEventFlagMaskCommand | kCGEventFlagMaskShift)
+        time.sleep(0.005)
+        self._emit_unicode_char(" ")
+        time.sleep(0.005)
+        self.key_combo(51, 0)
+        time.sleep(0.005)
+
+    def type_text(
+        self,
+        text: str,
+        target_app: str | None = None,
+        replace_existing: bool = False,
+        click_point: tuple[float, float] | None = None,
+    ) -> dict[str, Any]:
+        """Type Unicode text key-by-key cleanly at the target cursor (auto-indent compensated)."""
+        if not text:
+            return {"ok": False, "error": "Empty text"}
+        clean = text.replace("\r\n", "\n").replace("\r", "\n")
+        try:
+            subprocess.run(["pbcopy"], input=clean.encode("utf-8"), check=True, timeout=3)
+        except Exception:
+            pass
+
+        front = _active_app()
+        chosen_app = target_app or (front if not is_self_app(front) else get_target_external_app())
+        if is_self_app(front) and chosen_app and not is_self_app(chosen_app):
+            self.activate_app(chosen_app)
+
+        if not self.is_trusted():
+            return {
+                "ok": False,
+                "copied": True,
+                "typed": False,
+                "needs_ax": True,
+                "target_app": chosen_app or front,
+                "error": "Accessibility permission required to type directly; answer copied to clipboard.",
+            }
+
+        if click_point is not None:
+            self.click_abs(click_point[0], click_point[1])
+            time.sleep(0.09)
+        if replace_existing:
+            self.key_combo(0, kCGEventFlagMaskCommand)
+            time.sleep(0.04)
+            self.key_combo(51, 0)
+            time.sleep(0.05)
+
+        time.sleep(0.04)
+        for ch in clean:
+            if ch == "\n":
+                self.key_combo(36, 0)
+                time.sleep(0.015)
+                self._clear_new_line_auto_indent()
+                continue
+            if ch == "\t":
+                self.key_combo(48, 0)
+                time.sleep(0.008)
+                continue
+            self._emit_unicode_char(ch)
+            time.sleep(0.003)
+
+        return {
+            "ok": True,
+            "copied": True,
+            "typed": True,
+            "target_app": chosen_app or _active_app(),
+        }
+
+    def paste_text(
+        self,
+        text: str,
+        target_app: str | None = None,
+        force_type: bool = False,
+        replace_existing: bool = False,
+        click_point: tuple[float, float] | None = None,
+        verify_paste_fn: Any = None,
+    ) -> dict[str, Any]:
+        """Insert text cleanly into target_app: focuses box, pastes via Cmd+V, and falls back to type_text if paste is blocked."""
+        if not text:
+            return {"ok": False, "error": "Empty text"}
+        clean = text.replace("\r\n", "\n").replace("\r", "\n")
+
+        front = _active_app()
+        chosen_app = target_app or (front if not is_self_app(front) else get_target_external_app())
+        if force_type:
+            return self.type_text(
+                clean,
+                chosen_app,
+                replace_existing=replace_existing,
+                click_point=click_point,
+            )
+
+        was_self = is_self_app(front)
+        if was_self and chosen_app and not is_self_app(chosen_app):
+            self.activate_app(chosen_app)
+
+        if not self.is_trusted():
+            return {
+                "ok": False,
+                "copied": False,
+                "pasted": False,
+                "needs_ax": True,
+                "target_app": chosen_app or front,
+                "error": "Accessibility permission required to paste automatically.",
+            }
+
+        # Write clipboard AFTER activating target app and verify pbpaste matches so stale code is never pasted
+        copied_ok = False
+        for _ in range(2):
+            try:
+                subprocess.run(["pbcopy"], input=clean.encode("utf-8"), check=True, timeout=3)
+                chk = subprocess.run(["pbpaste"], capture_output=True, text=True, timeout=2)
+                if chk.returncode == 0 and chk.stdout.replace("\r\n", "\n") == clean:
+                    copied_ok = True
+                    break
+            except Exception as exc:
+                if _ == 1:
+                    return {"ok": False, "copied": False, "error": f"Clipboard error: {exc}"}
+        if not copied_ok:
+            try:
+                subprocess.run(["pbcopy"], input=clean.encode("utf-8"), check=True, timeout=3)
+            except Exception as exc:
+                return {"ok": False, "copied": False, "error": f"Clipboard error: {exc}"}
+
+        if click_point is not None:
+            self.click_abs(click_point[0], click_point[1])
+            time.sleep(0.12)
+            if was_self:
+                # Extra click ensures Electron/Monaco receives editor caret even right after focus handover
+                self.click_abs(click_point[0], click_point[1])
+                time.sleep(0.10)
+        if replace_existing:
+            self.key_combo(0, kCGEventFlagMaskCommand)
+            time.sleep(0.08)
+            self.key_combo(51, 0)
+            time.sleep(0.08)
+
+        time.sleep(0.05)
+        self.key_combo(9, kCGEventFlagMaskCommand)
+        time.sleep(0.22)
+
+        if callable(verify_paste_fn):
+            try:
+                if not verify_paste_fn(clean):
+                    return self.type_text(
+                        clean,
+                        chosen_app,
+                        replace_existing=replace_existing,
+                        click_point=click_point,
+                    )
+            except Exception:
+                pass
+
+        return {
+            "ok": True,
+            "copied": True,
+            "pasted": True,
+            "target_app": chosen_app or _active_app(),
+        }
+
+    def os_action(self, action: str) -> dict[str, Any]:
+        act = action.strip().lower()
+        if act == "mission_control":
+            subprocess.Popen(["open", "-a", "Mission Control"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return {"ok": True, "action": act}
+        if act == "space_left":
+            self.key_combo(123, kCGEventFlagMaskControl)
+            return {"ok": True, "action": act}
+        if act == "space_right":
+            self.key_combo(124, kCGEventFlagMaskControl)
+            return {"ok": True, "action": act}
+        if act == "app_next":
+            self.key_combo(48, kCGEventFlagMaskCommand)
+            return {"ok": True, "action": act}
+        if act == "browser_back":
+            self.key_combo(33, kCGEventFlagMaskCommand)
+            return {"ok": True, "action": act}
+        if act == "browser_forward":
+            self.key_combo(30, kCGEventFlagMaskCommand)
+            return {"ok": True, "action": act}
+        if act == "meeting_toggle_cam":
+            script = (
+                'tell application "System Events" to get name of first application process whose frontmost is true'
+            )
+            front = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=2).stdout.strip().lower()
+            if "zoom" in front:
+                # Zoom Mac: Cmd+Shift+V toggles video
+                self.key_combo(9, kCGEventFlagMaskCommand | kCGEventFlagMaskShift)
+                return {"ok": True, "action": act, "app": "zoom"}
+            # Google Meet / Chrome / Safari / FaceTime: Cmd+E toggles Meet camera cleanly
+            self.key_combo(14, kCGEventFlagMaskCommand)
+            return {"ok": True, "action": act, "app": front or "browser"}
+        if act == "play_pause":
+            script = (
+                'if application "Spotify" is running then\n'
+                '  tell application "Spotify" to playpause\n'
+                'else if application "Music" is running then\n'
+                '  tell application "Music" to playpause\n'
+                'else\n'
+                '  tell application "System Events" to key code 49\n'
+                'end if'
+            )
+            subprocess.run(["osascript", "-e", script], timeout=3, check=False)
+            return {"ok": True, "action": act}
+        return {"ok": False, "error": f"Unknown OS action: {action}"}

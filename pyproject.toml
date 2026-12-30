@@ -1,0 +1,23 @@
+[project]
+name = "jarvis-holodesk"
+version = "1.0.0"
+description = "J.A.R.V.I.S. AI Voice Agent, Circular HUD & MediaPipe Holodesk for macOS"
+requires-python = ">=3.11,<3.13"
+dependencies = [
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.32",
+    "httpx>=0.28",
+    "numpy>=1.26,<2.3",
+    "sounddevice>=0.5",
+    "soundfile>=0.12",
+    "faster-whisper>=1.1",
+    "av>=11,<19",
+    "kokoro>=0.9",
+    "torch>=2.4,<2.9",
+    "pip>=24",
+    "psutil>=6.0",
+    "ddgs>=9.0",
+]
+
+[tool.uv]
+package = false
