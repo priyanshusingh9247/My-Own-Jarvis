@@ -230,7 +230,8 @@ def record_custom_sigil(label: str, raw_points: list[dict[str, float]]) -> dict[
         fd, tmp = tempfile.mkstemp(dir=str(DATA_DIR), prefix=".sigils_", suffix=".tmp")
         try:
             try:
-                os.fchmod(fd, 0o600)
+                if hasattr(os, "fchmod"):
+                    os.fchmod(fd, 0o600)
             except OSError:
                 pass
             with os.fdopen(fd, "w", encoding="utf-8") as fh:

@@ -227,7 +227,8 @@ class ProductivityEngine:
         fd, tmp = tempfile.mkstemp(dir=str(DATA_DIR), prefix=".jarvis_tm_", suffix=".tmp")
         try:
             try:
-                os.fchmod(fd, 0o600)
+                if hasattr(os, "fchmod"):
+                    os.fchmod(fd, 0o600)
             except OSError:
                 pass
             with os.fdopen(fd, "w", encoding="utf-8") as fh:

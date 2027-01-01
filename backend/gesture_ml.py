@@ -303,7 +303,8 @@ def train_gesture_model(epochs: int = 45, bootstrap_per_class: int = 40) -> dict
         fd, tmp_name = tempfile.mkstemp(prefix="gesture_", suffix=".tmp", dir=str(MODEL_PATH.parent))
         try:
             try:
-                os.fchmod(fd, 0o600)
+                if hasattr(os, "fchmod"):
+                    os.fchmod(fd, 0o600)
             except OSError:
                 pass
             with os.fdopen(fd, "w", encoding="utf-8") as f:

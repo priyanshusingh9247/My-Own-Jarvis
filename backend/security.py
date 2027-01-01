@@ -200,7 +200,8 @@ def write_secure_file(path: Path, content: str | bytes, mode: int = 0o600) -> No
     fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.", suffix=".tmp")
     try:
         try:
-            os.fchmod(fd, mode)
+            if hasattr(os, "fchmod"):
+                os.fchmod(fd, mode)
         except OSError:
             pass
         data = content.encode("utf-8") if isinstance(content, str) else content

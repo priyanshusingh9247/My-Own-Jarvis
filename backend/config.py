@@ -91,7 +91,8 @@ def save_settings(settings: JarvisSettings) -> None:
     fd, tmp_name = tempfile.mkstemp(dir=str(CONFIG_PATH.parent), prefix=".jarvis_cfg_", suffix=".tmp")
     try:
         try:
-            os.fchmod(fd, 0o600)
+            if hasattr(os, "fchmod"):
+                os.fchmod(fd, 0o600)
         except OSError:
             pass
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
