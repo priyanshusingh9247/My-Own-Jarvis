@@ -7,6 +7,16 @@ import { SIGIL_CATALOG, SIGIL_ORDER } from '/sigils.js';
 
 const MODELS_ORDER = HOLODESK_MODELS;
 const THEMES_ORDER = ['cyan', 'cyber', 'wildhouse', 'canyon', 'northfall', 'emerald'];
+const VOICE_ORDER = ['bm_george', 'bm_lewis', 'bf_emma', 'Daniel'];
+const VOICE_SHORT_LABELS = {
+  bm_george: 'GEORGE',
+  bm_lewis: 'LEWIS',
+  bf_emma: 'EMMA',
+  Daniel: 'DANIEL',
+};
+let activeVoiceId = 'bm_george';
+let proactiveAlertsEnabled = true;
+let streamingBubble = null;
 const UI_THEMES = {
   cyan: {
     label: 'STARK CYAN',
@@ -588,11 +598,14 @@ function drawMiniWidgets(now) {
   }
 }
 
-// Arc Reactor plasma vortex & equalizer visualizer (paused outside Main HUD)
+// Arc Reactor plasma vortex & equalizer visualizer (capped to ~24 FPS to keep GPU/CPU low)
+let lastReactorFrameMs = 0;
 function drawReactor() {
   requestAnimationFrame(drawReactor);
   if (!rCtx || currentMode !== 'main' || document.hidden) return;
   const now = performance.now();
+  if (now - lastReactorFrameMs < 42) return;
+  lastReactorFrameMs = now;
   const th = UI_THEMES[activeTheme] || UI_THEMES.cyan;
   hudFpsFrames.push(now);
   while (hudFpsFrames.length > 24) hudFpsFrames.shift();
@@ -1039,6 +1052,69 @@ function appendMessage(role, text, meta = '') {
   log.scrollTop = log.scrollHeight;
 }
 
+function updateStreamingBubble(text) {
+  if (IS_ISLAND_VIEW) return;
+  const log = el('chat-log');
+  if (!log) return;
+  if (!streamingBubble) {
+    const div = document.createElement('div');
+    div.className = 'msg jarvis';
+    const head = document.createElement('div');
+    head.className = 'msg-head-row';
+    const metaEl = document.createElement('div');
+    metaEl.className = 'meta';
+    metaEl.textContent = 'J.A.R.V.I.S. • STREAMING';
+    const copyBtn = document.createElement('button');
+    copyBtn.className = 'msg-copy';
+    copyBtn.textContent = 'COPY';
+    const state = { div, metaEl, body: null, text: '' };
+    copyBtn.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(state.text);
+        copyBtn.textContent = 'COPIED';
+        setTimeout(() => (copyBtn.textContent = 'COPY'), 1200);
+      } catch {}
+    });
+    head.appendChild(metaEl);
+    head.appendChild(copyBtn);
+    div.appendChild(head);
+    const body = document.createElement('div');
+    div.appendChild(body);
+    state.body = body;
+    log.appendChild(div);
+    streamingBubble = state;
+  }
+  streamingBubble.text = text;
+  streamingBubble.body.textContent = text;
+  log.scrollTop = log.scrollHeight;
+}
+
+function syncVoicePill(vid) {
+  if (!vid) return;
+  activeVoiceId = VOICE_ORDER.includes(vid) ? vid : 'bm_george';
+  const pt = el('pill-tts');
+  if (pt) pt.textContent = `TTS: ${VOICE_SHORT_LABELS[activeVoiceId] || String(vid).toUpperCase()}`;
+}
+
+function syncPulsePill(enabled) {
+  proactiveAlertsEnabled = enabled !== false;
+  const pp = el('pill-pulse');
+  if (pp) {
+    pp.textContent = proactiveAlertsEnabled ? 'PULSE: ON' : 'PULSE: PAUSED';
+    pp.classList.toggle('ok', proactiveAlertsEnabled);
+    pp.classList.toggle('warn', !proactiveAlertsEnabled);
+  }
+}
+
+function syncDockerPill(dk) {
+  const pd = el('pill-docker');
+  if (!pd || !dk) return;
+  const ready = Boolean(dk.daemon_up && dk.sandbox_ready);
+  pd.textContent = ready ? `SBX: DOCKER (${dk.containers_running || 0})` : dk.daemon_up ? 'SBX: LOCAL' : 'SBX: AST';
+  pd.classList.toggle('ok', ready);
+  pd.classList.toggle('warn', !ready);
+}
+
 function renderTelemetry(t) {
   if (!t) return;
   el('cpu-val').textContent = `${t.cpu_percent}%`;
@@ -1180,6 +1256,9 @@ function connectWS() {
           ps.textContent = msg.settings.screen_capture_trusted ? 'SCR: READY' : 'SCR: OFF';
         }
         if (msg.settings.hud_theme) applyInterfaceTheme(msg.settings.hud_theme, false);
+        if (msg.settings.tts_voice) syncVoicePill(msg.settings.tts_voice);
+        if (typeof msg.settings.proactive_alerts === 'boolean') syncPulsePill(msg.settings.proactive_alerts);
+        if (msg.settings.docker) syncDockerPill(msg.settings.docker);
         if (msg.settings.timers) renderTimersUI(msg.settings.timers);
         if (msg.settings.earth_viewport && earthCenter) {
           const vp = msg.settings.earth_viewport;
@@ -1193,6 +1272,8 @@ function connectWS() {
       }
     } else if (msg.type === 'timers_update') {
       renderTimersUI(msg.timers || []);
+    } else if (msg.type === 'life_update') {
+      renderLifeOS(msg);
     } else if (msg.type === 'timer_alert') {
       renderTimersUI(msg.timers || []);
       if (!IS_ISLAND_VIEW && msg.text) {
@@ -1246,7 +1327,42 @@ function connectWS() {
     } else if (msg.type === 'clap_detected') {
       audioLevel = 1.0;
       if (!IS_ISLAND_VIEW && window.jarvisDesktop) window.jarvisDesktop.summon();
+    } else if (msg.type === 'stt_translated') {
+      if (!IS_ISLAND_VIEW && msg.to) {
+        if (el('holo-transcript')) el('holo-transcript').textContent = `HI → EN: "${msg.to}"`;
+        showHoloToast('HI → EN TRANSLATED');
+      }
+    } else if (msg.type === 'barge_in') {
+      if (!IS_ISLAND_VIEW) {
+        const isListen = msg.mode === 'listen';
+        if (el('spoken-banner')) {
+          el('spoken-banner').textContent = isListen
+            ? 'Listening — go ahead, sir...'
+            : `Interrupted → "${msg.text || ''}"`;
+        }
+        if (isListen && el('core-state')) el('core-state').textContent = 'LISTENING...';
+        showHoloToast(isListen ? 'PAUSED • LISTENING' : 'BARGE-IN ACTIVE');
+      }
+      streamingBubble = null;
+    } else if (msg.type === 'companion_pulse') {
+      if (!IS_ISLAND_VIEW && msg.message) {
+        appendMessage('jarvis', msg.message, `COMPANION • ${String(msg.category || 'PULSE').toUpperCase()}`);
+        if (el('spoken-banner')) el('spoken-banner').textContent = msg.message;
+        showHoloToast(String(msg.category || 'AMBIENT').toUpperCase());
+      }
+    } else if (msg.type === 'reply_delta') {
+      const partial = String(msg.text || '');
+      if (!IS_ISLAND_VIEW && partial) {
+        updateStreamingBubble(partial);
+        if (el('spoken-banner')) el('spoken-banner').textContent = partial;
+        if (el('holo-transcript')) el('holo-transcript').textContent = partial;
+      }
+      const ir = el('island-reply');
+      if (ir && IS_ISLAND_VIEW && partial) {
+        ir.textContent = partial;
+      }
     } else if (msg.type === 'transcript') {
+      streamingBubble = null;
       if (!IS_ISLAND_VIEW) {
         appendMessage('user', msg.text, 'YOU');
         el('holo-transcript').textContent = `You: "${msg.text}"`;
@@ -1255,7 +1371,15 @@ function connectWS() {
     } else if (msg.type === 'agent_reply') {
       const toolTag = msg.tools?.length ? `JARVIS • ${msg.tools.join(', ')}` : 'J.A.R.V.I.S.';
       if (!IS_ISLAND_VIEW) {
-        appendMessage('jarvis', msg.text, toolTag);
+        if (streamingBubble && !msg.stopped) {
+          streamingBubble.metaEl.textContent = toolTag;
+          streamingBubble.text = msg.text;
+          streamingBubble.body.textContent = msg.text;
+          streamingBubble = null;
+        } else {
+          streamingBubble = null;
+          appendMessage('jarvis', msg.text, toolTag);
+        }
         el('spoken-banner').textContent = msg.text;
         el('holo-transcript').textContent = msg.text;
         if (spatialCards) spatialCards.updateCardContent('msg', msg.text);
@@ -1275,7 +1399,8 @@ function connectWS() {
       }
     } else if (msg.type === 'status') {
       if (msg.stt) el('pill-stt').textContent = `STT: ${msg.stt.toUpperCase()}`;
-      if (msg.tts) el('pill-tts').textContent = `TTS: ${msg.tts.toUpperCase()}`;
+      if (msg.tts_voice || msg.tts) syncVoicePill(msg.tts_voice || msg.tts);
+      if (typeof msg.proactive_alerts === 'boolean') syncPulsePill(msg.proactive_alerts);
       if (msg.language_mode) setLanguageBadge(msg.language_mode);
       if (typeof msg.mic_enabled === 'boolean') {
         syncMicButtons(msg.mic_enabled);
@@ -2257,9 +2382,83 @@ function renderTimersUI(timers) {
   }
 }
 
+function renderLifeOS(data) {
+  if (!data || IS_ISLAND_VIEW) return;
+  const stats = data.stats || {};
+  const sBar = el('life-stats-bar');
+  if (sBar) {
+    sBar.textContent = `Focus today: ${stats.focus_minutes_today || 0}m • Done: ${stats.done_tasks_today || 0} • Pending: ${stats.pending_tasks || 0} • Habits: ${stats.habits_done_today || 0}/${stats.habits_total || 0}`;
+  }
+  const tList = el('life-tasks-list');
+  if (tList) {
+    tList.innerHTML = '';
+    const tasks = Array.isArray(data.tasks) ? data.tasks : [];
+    if (!tasks.length) {
+      tList.textContent = 'No pending tasks yet.';
+    } else {
+      tasks.slice(0, 8).forEach((t) => {
+        const row = document.createElement('div');
+        row.className = `life-row${t.priority === 'high' ? ' high' : ''}`;
+        const title = document.createElement('span');
+        title.className = 'life-row-title';
+        title.textContent = `${t.priority === 'high' ? '★ ' : ''}${t.title}`;
+        const btn = document.createElement('button');
+        btn.className = 'hud-btn mini accent';
+        btn.textContent = 'DONE';
+        btn.addEventListener('click', async () => {
+          const r = await fetch('/api/life/tasks', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'complete', task_id: t.id }),
+          });
+          const d = await r.json();
+          if (d.overview) renderLifeOS(d.overview);
+        });
+        row.appendChild(title);
+        row.appendChild(btn);
+        tList.appendChild(row);
+      });
+    }
+  }
+  const hList = el('life-habits-list');
+  if (hList) {
+    hList.innerHTML = '';
+    const habits = Array.isArray(data.habits) ? data.habits : [];
+    if (!habits.length) {
+      hList.textContent = 'No daily habits tracked yet.';
+    } else {
+      habits.forEach((h) => {
+        const chip = document.createElement('button');
+        chip.className = `life-habit-chip${h.done_today ? ' done' : ''}`;
+        chip.textContent = `${h.done_today ? '✓ ' : ''}${h.name} (${h.streak || 0}d)`;
+        chip.addEventListener('click', async () => {
+          const r = await fetch('/api/life/habits', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'checkin', habit_id: h.id }),
+          });
+          const d = await r.json();
+          if (d.overview) renderLifeOS(d.overview);
+        });
+        hList.appendChild(chip);
+      });
+    }
+  }
+  const jOut = el('life-journal-out');
+  if (jOut) {
+    const entries = Array.isArray(data.journal) ? data.journal : [];
+    jOut.textContent = entries.length
+      ? entries.slice(0, 5).map((e) => `[${String(e.kind || 'note').toUpperCase()}] ${e.text}`).join('\n')
+      : 'No journal entries yet.';
+  }
+}
+
 async function refreshProductivityHub() {
   try {
-    const res = await fetch('/api/productivity/overview');
+    const [res, lRes] = await Promise.all([
+      fetch('/api/productivity/overview'),
+      fetch('/api/life/overview'),
+    ]);
     const data = await res.json();
     renderTimersUI(data.timers || []);
     const clipOut = el('clipboard-output');
@@ -2269,6 +2468,7 @@ async function refreshProductivityHub() {
         ? clips.map((c, idx) => `${idx + 1}. [${c.ts}] ${c.preview} (${c.chars} chars)`).join('\n')
         : 'Clipboard ring empty (secrets are automatically skipped).';
     }
+    if (lRes.ok) renderLifeOS(await lRes.json());
   } catch {}
 }
 
@@ -2440,4 +2640,118 @@ el('btn-clip-summarize')?.addEventListener('click', () => {
 el('btn-fx-quick')?.addEventListener('click', () => {
   el('life-hub-modal')?.classList.add('hidden');
   sendTextCommand('Convert 1 USD to INR');
+});
+
+el('btn-news-quick')?.addEventListener('click', async () => {
+  const out = el('arxiv-output');
+  if (out) out.textContent = 'Pulling latest global tech & AI headlines...';
+  try {
+    const r = await fetch('/api/productivity/news?limit=5');
+    const d = await r.json();
+    if (d.ok && Array.isArray(d.stories) && d.stories.length) {
+      if (out) {
+        out.textContent = d.stories
+          .map((s, i) => `${i + 1}. ${s.title} (${s.points} pts, ${s.comments} comments)\n   ${s.url}`)
+          .join('\n\n');
+      }
+    } else if (out) {
+      out.textContent = JSON.stringify(d, null, 2);
+    }
+  } catch (err) {
+    if (out) out.textContent = `News lookup error: ${err}`;
+  }
+});
+
+el('pill-tts')?.addEventListener('click', async () => {
+  const idx = VOICE_ORDER.indexOf(activeVoiceId);
+  const next = VOICE_ORDER[(idx + 1) % VOICE_ORDER.length];
+  const r = await fetch('/api/voice/persona', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ voice_id: next }),
+  });
+  const d = await r.json();
+  if (d.ok) {
+    syncVoicePill(d.tts_voice);
+    showHoloToast(`VOICE: ${VOICE_SHORT_LABELS[d.tts_voice] || d.label}`);
+  }
+});
+
+el('pill-pulse')?.addEventListener('click', async () => {
+  const r = await fetch('/api/companion/toggle', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled: !proactiveAlertsEnabled }),
+  });
+  const d = await r.json();
+  if (d.ok) {
+    syncPulsePill(d.proactive_alerts);
+    showHoloToast(d.proactive_alerts ? 'AMBIENT PULSE ON' : 'AMBIENT PULSE PAUSED');
+  }
+});
+
+el('pill-docker')?.addEventListener('click', async () => {
+  const pd = el('pill-docker');
+  if (pd) pd.textContent = 'SBX: TESTING...';
+  try {
+    const [stRes, tstRes] = await Promise.all([
+      fetch('/api/docker/status?refresh=true'),
+      fetch('/api/docker/sandbox/test', { method: 'POST' }),
+    ]);
+    const st = await stRes.json();
+    const tst = await tstRes.json();
+    syncDockerPill(st);
+    const names = (st.containers || []).map((c) => c.name).slice(0, 5).join(', ') || 'none';
+    const msg = tst.ok
+      ? `Docker Sandbox verified (UID 65534, read-only root, network=none; Python ${tst.python_ms}ms, Node ${tst.node_ms}ms). Running containers (${st.containers_running || 0}): ${names}.`
+      : `Docker Sandbox probe unavailable (${tst.error || 'failed'}). Active fallback: AST local sandbox.`;
+    appendMessage('jarvis', msg, 'DOCKER SANDBOX');
+    showHoloToast(tst.ok ? 'DOCKER SANDBOX OK' : 'FALLBACK: AST');
+  } catch (err) {
+    if (pd) pd.textContent = 'SBX: ERR';
+  }
+});
+
+el('btn-task-add')?.addEventListener('click', async () => {
+  const inp = el('input-task-title');
+  const title = inp?.value?.trim();
+  if (!title) return;
+  const priority = el('select-task-prio')?.value || 'normal';
+  const r = await fetch('/api/life/tasks', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'add', title, priority }),
+  });
+  const d = await r.json();
+  if (inp) inp.value = '';
+  if (d.overview) renderLifeOS(d.overview);
+});
+
+el('btn-habit-add')?.addEventListener('click', async () => {
+  const inp = el('input-habit-name');
+  const name = inp?.value?.trim();
+  if (!name) return;
+  const r = await fetch('/api/life/habits', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'add', name }),
+  });
+  const d = await r.json();
+  if (inp) inp.value = '';
+  if (d.overview) renderLifeOS(d.overview);
+});
+
+el('btn-journal-add')?.addEventListener('click', async () => {
+  const inp = el('input-journal-text');
+  const text = inp?.value?.trim();
+  if (!text) return;
+  const kind = el('select-journal-kind')?.value || 'win';
+  const r = await fetch('/api/life/journal', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ kind, text }),
+  });
+  const d = await r.json();
+  if (inp) inp.value = '';
+  if (d.overview) renderLifeOS(d.overview);
 });

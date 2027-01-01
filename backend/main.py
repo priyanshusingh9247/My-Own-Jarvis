@@ -2,6 +2,15 @@
 
 from __future__ import annotations
 
+import os
+
+# Prevent OpenMP/CTranslate2/PyTorch worker pools from busy-waiting at 100-300% CPU when idle
+os.environ.setdefault("OMP_WAIT_POLICY", "PASSIVE")
+os.environ.setdefault("OMP_NUM_THREADS", "2")
+os.environ.setdefault("MKL_NUM_THREADS", "2")
+os.environ.setdefault("OPENBLAS_NUM_THREADS", "2")
+os.environ.setdefault("VECLIB_MAXIMUM_THREADS", "2")
+
 import asyncio
 import math
 import re
@@ -25,11 +34,14 @@ from backend.agent import (
     detect_submit_finish_intent,
 )
 from backend.app_context import AllAppsContextEngine
-from backend.audio_engine import AudioEngine, is_stop_command
+from backend.audio_engine import VOICE_PERSONAS, AudioEngine, is_pause_and_listen_command, is_stop_command, strip_barge_prefix
+from backend.companion import CompanionEngine
 from backend.config import MODELS_DIR, RENDERER_DIR, load_settings, save_settings
+from backend.docker_sandbox import get_container_logs, get_docker_status, run_sandbox_self_test
 from backend.earth_intel import EarthIntelEngine
 from backend.evals import run_eval_suite
 from backend.gesture_ml import get_sample_counts, load_gesture_model, record_sample, train_gesture_model
+from backend.life_os import LifeOSEngine
 from backend.mac_input import MacInputController
 from backend.memory import HybridMemoryEngine
 from backend.productivity import ProductivityEngine, parse_duration_seconds
@@ -56,6 +68,9 @@ _memory = HybridMemoryEngine(ollama_host=_settings.ollama_host)
 _vision = VisionAssistant(ollama_host=_settings.ollama_host, text_model=_settings.ollama_model)
 _earth = EarthIntelEngine()
 _productivity = ProductivityEngine()
+_life = LifeOSEngine()
+_app_context = AllAppsContextEngine()
+_companion = CompanionEngine(_settings, _memory, _app_context, _earth)
 _current_mode: str = "main"
 _ax_notice_sent: bool = False
 _active_chat_task: asyncio.Task[Any] | None = None
@@ -114,6 +129,19 @@ async def handle_user_speech(text: str, is_wake: bool) -> None:
         await perform_stop(cleaned)
         return
 
+    if is_pause_and_listen_command(cleaned):
+        _audio.interrupt(clear_queue=False)
+        _cancel_active_tasks()
+        _audio.arm_listen_window(18.0)
+        await broadcast({"type": "transcript", "text": cleaned})
+        await broadcast({"type": "hud_command", "thinking": False})
+        await broadcast({"type": "tts_state", "speaking": False})
+        await broadcast({"type": "listening", "active": True})
+        await broadcast({"type": "barge_in", "text": cleaned, "mode": "listen"})
+        return
+
+    cleaned = strip_barge_prefix(cleaned)
+
     mic_req, cam_req = _detect_device_toggles(
         re.sub(r"\s+", " ", re.sub(r"[^\w\s\u0900-\u097F]", " ", cleaned.lower())).strip()
     ) if cleaned else (None, None)
@@ -137,7 +165,11 @@ async def handle_user_speech(text: str, is_wake: bool) -> None:
         _cancel_active_tasks()
         await broadcast({"type": "transcript", "text": text})
         await broadcast({"type": "hud_command", "mode": "main", "bring_to_front": True, "pulse": True})
-        greeting = f"Welcome home, {_settings.owner_name}."
+        if _companion.should_greet_today():
+            tod = _companion.time_of_day_label()
+            greeting = f"Good {tod}, {_settings.owner_name}. Systems online and ready."
+        else:
+            greeting = f"Welcome home, {_settings.owner_name}."
         await broadcast({"type": "agent_reply", "text": greeting, "tools": []})
         _active_speak_task = asyncio.create_task(_audio.speak_async(greeting))
         try:
@@ -162,11 +194,25 @@ async def handle_user_speech(text: str, is_wake: bool) -> None:
     )
     await broadcast({"type": "transcript", "text": cleaned})
     await broadcast({"type": "hud_command", "bring_to_front": not keep_focus, "thinking": True})
-    task = asyncio.create_task(_agent.ask(cleaned))
+
+    sent_q: asyncio.Queue[str | None] = asyncio.Queue()
+    full_ref = [""]
+
+    async def _on_delta(partial_txt: str) -> None:
+        full_ref[0] = partial_txt
+        await broadcast({"type": "reply_delta", "text": partial_txt})
+
+    speak_task = asyncio.create_task(_audio.speak_stream(sent_q, full_ref))
+    _active_speak_task = speak_task
+    task = asyncio.create_task(_agent.ask_stream(cleaned, _on_delta, sent_q))
     _active_chat_task = task
     try:
         result = await task
     except asyncio.CancelledError:
+        try:
+            sent_q.put_nowait(None)
+        except Exception:
+            pass
         await broadcast({"type": "hud_command", "thinking": False})
         return
     await broadcast({"type": "hud_command", "thinking": False})
@@ -179,8 +225,6 @@ async def handle_user_speech(text: str, is_wake: bool) -> None:
             "stopped": bool(result.get("stopped")),
         }
     )
-    speak_task = asyncio.create_task(_audio.speak_async(result["reply"]))
-    _active_speak_task = speak_task
     try:
         await speak_task
     except asyncio.CancelledError:
@@ -188,21 +232,24 @@ async def handle_user_speech(text: str, is_wake: bool) -> None:
 
 
 async def _telemetry_loop() -> None:
+    tick = 0
+    apps_sum: dict[str, Any] = {}
     while True:
         try:
-            data = collect_telemetry()
-            jobs = [j.to_dict() for j in _agent.jobs] if _agent else []
-            apps_sum: dict[str, Any] = {}
-            if _agent is not None:
-                try:
-                    snap = await _agent.app_context.get_snapshot_async(scope="windows", explicit=False)
-                    apps_sum = snap.get("summary", {})
-                except Exception:
-                    apps_sum = {}
-            await broadcast({"type": "telemetry", "data": data, "jobs": jobs, "apps": apps_sum})
+            if _clients:
+                data = await asyncio.to_thread(collect_telemetry)
+                jobs = [j.to_dict() for j in _agent.jobs] if _agent else []
+                if _agent is not None and (tick % 3 == 0 or not apps_sum):
+                    try:
+                        snap = await _agent.app_context.get_snapshot_async(scope="windows", explicit=False)
+                        apps_sum = snap.get("summary", {})
+                    except Exception:
+                        pass
+                await broadcast({"type": "telemetry", "data": data, "jobs": jobs, "apps": apps_sum})
+                tick += 1
         except Exception:
             pass
-        await asyncio.sleep(1.5)
+        await asyncio.sleep(3.0)
 
 
 @asynccontextmanager
@@ -211,7 +258,17 @@ async def lifespan(_app: FastAPI):
     harden_data_permissions()
     get_or_create_session_token()
     loop = asyncio.get_running_loop()
-    _agent = JarvisAgent(_settings, broadcast, memory=_memory, vision=_vision, earth=_earth, productivity=_productivity)
+    _agent = JarvisAgent(
+        _settings,
+        broadcast,
+        memory=_memory,
+        vision=_vision,
+        app_context=_app_context,
+        earth=_earth,
+        productivity=_productivity,
+        companion=_companion,
+        life_os=_life,
+    )
     _audio = AudioEngine(_settings, loop, broadcast, handle_user_speech)
     _agent.mic_controller = _audio
     _audio.start()
@@ -227,7 +284,21 @@ async def lifespan(_app: FastAPI):
             pass
 
     asyncio.create_task(_seed_owner_memory())
-    # Warm up local embedder / gesture neural weights without delaying boot
+    # Warm up local embedder / gesture neural weights + pin fast Ollama model without delaying boot
+    async def _warm_ollama_model() -> None:
+        try:
+            import httpx
+
+            model_tag = await _agent.resolve_model() if _agent else _settings.ollama_model
+            async with httpx.AsyncClient(timeout=20.0) as client:
+                await client.post(
+                    f"{_settings.ollama_host}/api/chat",
+                    json={"model": model_tag, "messages": [], "keep_alive": "15m", "options": {"num_ctx": 2048}},
+                )
+        except Exception:
+            pass
+
+    asyncio.create_task(_warm_ollama_model())
     asyncio.create_task(_memory.detect_ollama_embedder())
     asyncio.create_task(asyncio.to_thread(load_gesture_model))
     # Pre-warm Earth planetary telemetry feeds cleanly in background
@@ -236,7 +307,13 @@ async def lifespan(_app: FastAPI):
     asyncio.create_task(_earth.get_weather_and_region(_earth.viewport.lat, _earth.viewport.lon))
 
     async def _on_timer_fire(timer_info: dict[str, Any]) -> None:
-        msg = f"Time is up for {timer_info.get('label', 'your timer')}, sir."
+        lbl = str(timer_info.get("label") or "your timer")
+        dur_sec = int(timer_info.get("duration_sec") or 0)
+        if timer_info.get("kind") == "pomodoro" or "focus" in lbl.lower() or "coding" in lbl.lower() or "study" in lbl.lower():
+            mins = max(1, int(round(dur_sec / 60.0)))
+            _life.record_focus_session(lbl, mins)
+            await broadcast({"type": "life_update", **_life.overview()})
+        msg = f"Time is up for {lbl}, sir."
         await broadcast({"type": "timer_alert", "timer": timer_info, "timers": _productivity.list_timers(), "text": msg})
         if _audio is not None:
             asyncio.create_task(_audio.speak_async(msg))
@@ -244,15 +321,25 @@ async def lifespan(_app: FastAPI):
     async def _on_timer_tick(timers: list[dict[str, Any]]) -> None:
         await broadcast({"type": "timers_update", "timers": timers})
 
+    async def _on_companion_pulse(pulse: dict[str, Any]) -> None:
+        await broadcast({"type": "companion_pulse", **pulse})
+        msg_txt = str(pulse.get("message") or "").strip()
+        if pulse.get("speak") and msg_txt and _audio is not None and not _audio._is_speaking:
+            asyncio.create_task(_audio.speak_async(msg_txt))
+
     t1 = asyncio.create_task(_telemetry_loop())
     t2 = asyncio.create_task(refresh_weather_loop())
     t3 = asyncio.create_task(_productivity.ticker_loop(_on_timer_fire, _on_timer_tick))
+    t4 = asyncio.create_task(
+        _companion.loop(lambda: bool(_audio and _audio._is_speaking), lambda: _current_mode, _on_companion_pulse)
+    )
     try:
         yield
     finally:
         t1.cancel()
         t2.cancel()
         t3.cancel()
+        t4.cancel()
         if _audio is not None:
             _audio.stop()
 
@@ -364,7 +451,32 @@ class PimCreateRequest(BaseModel):
 
 
 class RoutineRequest(BaseModel):
-    routine: Literal["coding", "study", "earth_watch", "break", "briefing"]
+    routine: Literal["coding", "study", "earth_watch", "break", "briefing", "focus", "wind_down"]
+
+
+class SpeechStyleRequest(BaseModel):
+    style: Literal["natural", "concise", "detailed"]
+
+
+class LifeTaskRequest(BaseModel):
+    action: Literal["add", "complete", "delete"] = "add"
+    title: str = Field(default="", max_length=180)
+    priority: Literal["high", "normal", "low"] = "normal"
+    tag: str = Field(default="general", max_length=32)
+    due_hint: str = Field(default="", max_length=60)
+    task_id: int | None = Field(default=None, ge=1)
+
+
+class LifeHabitRequest(BaseModel):
+    action: Literal["add", "checkin", "delete"] = "add"
+    name: str = Field(default="", max_length=60)
+    target_note: str = Field(default="", max_length=100)
+    habit_id: int | None = Field(default=None, ge=1)
+
+
+class LifeJournalRequest(BaseModel):
+    text: str = Field(..., min_length=1, max_length=500)
+    kind: Literal["note", "win", "idea", "mood", "reflection"] = "note"
 
 
 class SigilRecordRequest(BaseModel):
@@ -392,6 +504,14 @@ class CameraRequest(BaseModel):
 
 class LanguageRequest(BaseModel):
     mode: Literal["auto", "en", "hi"]
+
+
+class VoicePersonaRequest(BaseModel):
+    voice_id: Literal["bm_george", "bm_lewis", "bf_emma", "Daniel"]
+
+
+class CompanionToggleRequest(BaseModel):
+    enabled: bool
 
 
 class GestureRequest(BaseModel):
@@ -447,9 +567,13 @@ async def health(request: Request) -> JSONResponse:
             "language_mode": _settings.stt_language,
             "stt_language": _settings.stt_language,
             "tts_voice": _settings.tts_voice,
+            "speech_style": _settings.speech_style,
+            "proactive_alerts": _settings.proactive_alerts,
             "hud_theme": _settings.hud_theme,
             "owner_name": _settings.owner_name,
             "timers": _productivity.list_timers(),
+            "life_summary": _life.overview()["stats"],
+            "docker": await asyncio.to_thread(get_docker_status, True),
             "earth_viewport": _earth.viewport.to_dict(),
             "voice_id": _audio._voice_id.status(_settings.voice_lock_enabled, _settings.voice_threshold) if _audio else {},
             "apps_summary": (_agent.app_context._last_snapshot or {}).get("summary", {}) if _agent else {},
@@ -520,11 +644,24 @@ async def chat_endpoint(req: ChatRequest) -> JSONResponse:
 
     _audio.interrupt()
     _cancel_active_tasks()
-    # Record active external app BEFORE broadcasting HUD changes for text-only commands
-    _active_app()
+    # Only spawn osascript _active_app() when the request actually interacts with an external screen/app (~130ms saved!)
+    low_req = req.text.lower()
+    if any(k in low_req for k in ("solve", "screen", "question", "click", "type", "scroll", "write", "paste", "code", "submit", "finish", "app", "chrome", "safari", "youtube", "playlist", "ugsot")):
+        _active_app()
     await broadcast({"type": "transcript", "text": req.text})
     await broadcast({"type": "hud_command", "thinking": True})
-    task = asyncio.create_task(_agent.ask(req.text))
+    if req.speak:
+        sent_q: asyncio.Queue[str | None] = asyncio.Queue()
+        full_ref = [""]
+
+        async def _on_delta(partial_txt: str) -> None:
+            full_ref[0] = partial_txt
+            await broadcast({"type": "reply_delta", "text": partial_txt})
+
+        _active_speak_task = asyncio.create_task(_audio.speak_stream(sent_q, full_ref))
+        task = asyncio.create_task(_agent.ask_stream(req.text, _on_delta, sent_q))
+    else:
+        task = asyncio.create_task(_agent.ask(req.text))
     _active_chat_task = task
     try:
         result = await task
@@ -546,8 +683,6 @@ async def chat_endpoint(req: ChatRequest) -> JSONResponse:
             "stopped": bool(result.get("stopped")),
         }
     )
-    if req.speak:
-        _active_speak_task = asyncio.create_task(_audio.speak_async(result["reply"]))
     return JSONResponse(result)
 
 
@@ -778,6 +913,32 @@ async def language_endpoint(req: LanguageRequest) -> JSONResponse:
     return JSONResponse({"language_mode": mode, "stt_language": mode})
 
 
+@app.post("/api/voice/persona")
+async def voice_persona_endpoint(req: VoicePersonaRequest) -> JSONResponse:
+    assert _audio is not None
+    label = _audio.set_tts_voice(req.voice_id)
+    save_settings(_settings)
+    await broadcast({"type": "status", "tts": _settings.tts_voice, "tts_voice": _settings.tts_voice})
+    return JSONResponse({"ok": True, "tts_voice": _settings.tts_voice, "label": label, "personas": list(VOICE_PERSONAS.keys())})
+
+
+@app.post("/api/companion/toggle")
+async def companion_toggle_endpoint(req: CompanionToggleRequest) -> JSONResponse:
+    _settings.proactive_alerts = bool(req.enabled)
+    save_settings(_settings)
+    await broadcast({"type": "status", "proactive_alerts": _settings.proactive_alerts})
+    return JSONResponse({"ok": True, "proactive_alerts": _settings.proactive_alerts})
+
+
+@app.post("/api/speech/style")
+async def speech_style_endpoint(req: SpeechStyleRequest) -> JSONResponse:
+    assert _audio is not None
+    style = _audio.set_speech_style(req.style)
+    save_settings(_settings)
+    await broadcast({"type": "status", "speech_style": style})
+    return JSONResponse({"ok": True, "speech_style": style})
+
+
 @app.post("/api/gesture")
 async def gesture_endpoint(req: GestureRequest) -> JSONResponse:
     assert _agent is not None
@@ -921,11 +1082,76 @@ async def productivity_arxiv(q: str, max_results: int = 4) -> JSONResponse:
     return JSONResponse(await _productivity.search_arxiv(q, max_results=max_results))
 
 
+@app.get("/api/productivity/news")
+async def productivity_news(q: str = "", limit: int = 5) -> JSONResponse:
+    return JSONResponse(await _productivity.get_tech_news(q, limit=limit))
+
+
 @app.post("/api/productivity/routine")
 async def productivity_routine(req: RoutineRequest) -> JSONResponse:
     assert _agent is not None
     res = await _agent._run_productivity_routine(req.routine)
     return JSONResponse(res)
+
+
+@app.get("/api/life/overview")
+async def life_overview_endpoint() -> JSONResponse:
+    return JSONResponse(_life.overview())
+
+
+@app.get("/api/docker/status")
+async def docker_status_endpoint(refresh: bool = False) -> JSONResponse:
+    return JSONResponse(await asyncio.to_thread(get_docker_status, not refresh))
+
+
+@app.get("/api/docker/logs")
+async def docker_logs_endpoint(container: str, lines: int = 25) -> JSONResponse:
+    return JSONResponse(await asyncio.to_thread(get_container_logs, container, lines))
+
+
+@app.post("/api/docker/sandbox/test")
+async def docker_sandbox_test_endpoint() -> JSONResponse:
+    return JSONResponse(await asyncio.to_thread(run_sandbox_self_test))
+
+
+@app.post("/api/life/tasks")
+async def life_tasks_endpoint(req: LifeTaskRequest) -> JSONResponse:
+    if req.action == "complete":
+        target: str | int = req.task_id if req.task_id is not None else req.title
+        res = _life.complete_task(target)
+    elif req.action == "delete":
+        if req.task_id is None:
+            return JSONResponse({"ok": False, "error": "task_id required"}, status_code=400)
+        res = _life.delete_task(req.task_id)
+    else:
+        res = _life.add_task(req.title, priority=req.priority, tag=req.tag, due_hint=req.due_hint)
+    ov = _life.overview()
+    await broadcast({"type": "life_update", **ov})
+    return JSONResponse({**res, "overview": ov})
+
+
+@app.post("/api/life/habits")
+async def life_habits_endpoint(req: LifeHabitRequest) -> JSONResponse:
+    if req.action == "checkin":
+        target: str | int = req.habit_id if req.habit_id is not None else req.name
+        res = _life.checkin_habit(target)
+    elif req.action == "delete":
+        if req.habit_id is None:
+            return JSONResponse({"ok": False, "error": "habit_id required"}, status_code=400)
+        res = _life.delete_habit(req.habit_id)
+    else:
+        res = _life.add_habit(req.name, target_note=req.target_note)
+    ov = _life.overview()
+    await broadcast({"type": "life_update", **ov})
+    return JSONResponse({**res, "overview": ov})
+
+
+@app.post("/api/life/journal")
+async def life_journal_endpoint(req: LifeJournalRequest) -> JSONResponse:
+    res = _life.add_journal(req.text, kind=req.kind)
+    ov = _life.overview()
+    await broadcast({"type": "life_update", **ov})
+    return JSONResponse({**res, "overview": ov})
 
 
 _ALLOWED_OS_ACTIONS = frozenset(
@@ -1027,6 +1253,8 @@ async def websocket_endpoint(ws: WebSocket) -> None:
                 "settings": {
                     "clap_enabled": _settings.clap_enabled,
                     "tts_voice": _settings.tts_voice,
+                    "speech_style": _settings.speech_style,
+                    "proactive_alerts": _settings.proactive_alerts,
                     "camera_enabled": _settings.camera_enabled,
                     "accessibility_trusted": _mac.is_trusted(),
                     "screen_capture_trusted": _mac.is_screen_capture_trusted(),
@@ -1037,6 +1265,8 @@ async def websocket_endpoint(ws: WebSocket) -> None:
                     "hud_theme": _settings.hud_theme,
                     "owner_name": _settings.owner_name,
                     "timers": _productivity.list_timers(),
+                    "life_summary": _life.overview()["stats"],
+                    "docker": await asyncio.to_thread(get_docker_status, True),
                     "earth_viewport": _earth.viewport.to_dict(),
                     "voice_id": _audio._voice_id.status(_settings.voice_lock_enabled, _settings.voice_threshold) if _audio else {},
                 },

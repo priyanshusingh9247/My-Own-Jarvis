@@ -21,7 +21,11 @@ jarvis_config.json
 .env.*
 *.db
 *.db-journal
+*.db-wal
+*.db-shm
 *.sqlite*
+timers.json
+*.aiff
 *.npz
 *.pem
 *.key

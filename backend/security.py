@@ -12,6 +12,7 @@ import os
 import re
 import secrets
 import shlex
+import socket
 import tempfile
 import urllib.parse
 from pathlib import Path
@@ -485,6 +486,30 @@ def validate_external_url(raw_url: str, server_port: int = 8765) -> tuple[bool, 
     except ValueError:
         pass
     return True, u
+
+
+def validate_public_fetch_url(raw_url: str, server_port: int = 8765) -> tuple[bool, str]:
+    """Validate URL AND resolve DNS to reject private, loopback, link-local, and metadata SSRF targets."""
+    ok, clean_or_err = validate_external_url(raw_url, server_port=server_port)
+    if not ok:
+        return False, clean_or_err
+    parsed = urllib.parse.urlparse(clean_or_err)
+    host = (parsed.hostname or "").lower().strip("[]")
+    if host in ("localhost", "localhost.localdomain") or host.endswith(".local"):
+        return False, f"Disallowed local hostname: {host}"
+    try:
+        infos = socket.getaddrinfo(host, None)
+    except OSError:
+        return False, f"Could not resolve hostname: {host}"
+    for info in infos:
+        addr = str(info[4][0]).split("%")[0]
+        try:
+            ip = ipaddress.ip_address(addr)
+        except ValueError:
+            continue
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_multicast or ip.is_reserved or ip.is_unspecified:
+            return False, f"Disallowed non-public IP target: {addr}"
+    return True, clean_or_err
 
 
 def validate_mailto_fields(to_addr: str, subject: str, body: str) -> tuple[bool, str]:

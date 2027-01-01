@@ -281,7 +281,7 @@ body[data-theme="northfall"] .hud-btn.warn {
   justify-content: space-between;
   background: var(--topbar-bg);
   border-bottom: 1px solid var(--cyan-dim);
-  backdrop-filter: blur(12px);
+  /* Removed heavy blur stack for crisp low-GPU rendering */
   -webkit-app-region: drag;
   z-index: 50;
   transition: background 0.3s ease, border-color 0.25s ease;
@@ -500,7 +500,7 @@ body[data-theme="northfall"] .hud-btn.warn {
   border: 1px solid var(--cyan-dim);
   border-radius: 6px;
   padding: 11px 13px;
-  backdrop-filter: blur(16px);
+  backdrop-filter: blur(6px);
   display: flex;
   flex-direction: column;
   min-height: 0;
@@ -1398,7 +1398,7 @@ body[data-theme="northfall"] .hud-btn.warn {
   border-radius: 10px;
   padding: 11px 12px;
   color: var(--text);
-  backdrop-filter: blur(12px);
+  /* Removed heavy blur stack for crisp low-GPU rendering */
   z-index: 20;
   box-shadow: 0 0 28px var(--cyan-dim);
 }
@@ -1847,6 +1847,79 @@ body[data-mode="overlay"] .holo-right {
   gap: 8px;
 }
 
+.life-stats-bar {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  color: var(--cyan);
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--btn-bg);
+  border: 1px solid var(--cyan-dim);
+}
+
+.life-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 126px;
+  overflow-y: auto;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.life-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 6px;
+  background: var(--btn-bg);
+  border: 1px solid var(--cyan-dim);
+}
+
+.life-row.high {
+  border-color: var(--amber);
+}
+
+.life-row-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-main);
+}
+
+.life-habits-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-dim);
+  min-height: 24px;
+}
+
+.life-habit-chip {
+  cursor: pointer;
+  padding: 4px 9px;
+  border-radius: 99px;
+  border: 1px solid var(--cyan-dim);
+  background: var(--btn-bg);
+  color: var(--text-main);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.life-habit-chip.done {
+  border-color: var(--ok-green);
+  color: var(--ok-green);
+  background: var(--ok-bg);
+}
+
 .ml-meta {
   font-family: var(--font-mono);
   font-size: 10.5px;
@@ -1933,7 +2006,7 @@ body[data-view="island"] #ml-lab-modal {
   position: fixed;
   inset: 0;
   background: var(--island-bg);
-  backdrop-filter: blur(18px);
+  backdrop-filter: blur(6px);
   border: 1px solid var(--cyan-dim);
   border-radius: 16px;
   padding: 10px 12px;
@@ -2383,7 +2456,7 @@ body[data-view="island"] #ml-lab-modal {
   border-radius: 8px;
   background: var(--panel-holo);
   border: 1px solid var(--cyan-dim);
-  backdrop-filter: blur(12px);
+  /* Removed heavy blur stack for crisp low-GPU rendering */
   box-shadow: 0 0 22px var(--cyan-dim);
   min-width: 215px;
 }
@@ -2420,7 +2493,7 @@ body[data-view="island"] #ml-lab-modal {
   border-radius: 8px;
   background: var(--panel-holo);
   border: 1px solid var(--cyan-dim);
-  backdrop-filter: blur(12px);
+  /* Removed heavy blur stack for crisp low-GPU rendering */
   box-shadow: 0 0 22px var(--cyan-dim);
   text-align: right;
   min-width: 230px;
@@ -2460,7 +2533,7 @@ body[data-view="island"] #ml-lab-modal {
   border-radius: 10px;
   background: var(--panel-holo);
   border: 1px solid var(--cyan-dim);
-  backdrop-filter: blur(12px);
+  /* Removed heavy blur stack for crisp low-GPU rendering */
 }
 
 .earth-rail-btn {
@@ -2497,7 +2570,7 @@ body[data-view="island"] #ml-lab-modal {
   border-radius: 10px;
   background: var(--panel-holo);
   border: 1px solid var(--cyan-dim);
-  backdrop-filter: blur(12px);
+  /* Removed heavy blur stack for crisp low-GPU rendering */
 }
 
 .earth-legend-pills {

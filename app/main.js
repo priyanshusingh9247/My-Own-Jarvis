@@ -77,6 +77,9 @@ let currentMode = 'main';
 let micEnabled = true;
 let cameraEnabled = true;
 let languageMode = 'auto';
+let ttsVoice = 'bm_george';
+let speechStyle = 'natural';
+let proactiveAlerts = true;
 let hudTheme = 'cyan';
 let savedHudBounds = null;
 let windowLayout = 'full'; // 'full' | 'overlay' | 'island'
@@ -754,6 +757,51 @@ function refreshTrayMenu() {
       ],
     },
     {
+      label: 'Voice Persona',
+      submenu: [
+        ['bm_george', 'J.A.R.V.I.S. (George — British)'],
+        ['bm_lewis', 'Executive (Lewis — Deep British)'],
+        ['bf_emma', 'F.R.I.D.A.Y. (Emma — British)'],
+        ['Daniel', 'Native macOS (Daniel)'],
+      ].map(([vid, label]) => ({
+        label,
+        type: 'radio',
+        checked: ttsVoice === vid,
+        click: async () => {
+          ttsVoice = vid;
+          await postBackend('/api/voice/persona', { voice_id: vid });
+          refreshTrayMenu();
+        },
+      })),
+    },
+    {
+      label: 'Speech Style',
+      submenu: [
+        ['natural', 'Natural (Warm & Conversational)'],
+        ['concise', 'Concise (One-Line Brief)'],
+        ['detailed', 'Detailed (Full Explanations)'],
+      ].map(([st, label]) => ({
+        label,
+        type: 'radio',
+        checked: speechStyle === st,
+        click: async () => {
+          speechStyle = st;
+          await postBackend('/api/speech/style', { style: st });
+          refreshTrayMenu();
+        },
+      })),
+    },
+    {
+      label: 'Proactive Companion Alerts',
+      type: 'checkbox',
+      checked: proactiveAlerts,
+      click: async (item) => {
+        proactiveAlerts = item.checked;
+        await postBackend('/api/companion/toggle', { enabled: proactiveAlerts });
+        refreshTrayMenu();
+      },
+    },
+    {
       label: 'Color Palette',
       submenu: [
         ['cyber', 'Cyber Rose (#0A0A0A / #007BA7 / #FF2D95)'],
@@ -820,17 +868,26 @@ function createTray() {
       const h = await fetchHealth();
       if (!h) return;
       const nextCam = h.camera_enabled !== false;
+      const nextProactive = h.proactive_alerts !== false;
+      const nextVoice = h.tts_voice || ttsVoice;
+      const nextStyle = h.speech_style || speechStyle;
       if (
         h.mode !== currentMode ||
         h.mic_enabled !== micEnabled ||
         nextCam !== cameraEnabled ||
         h.language_mode !== languageMode ||
+        nextVoice !== ttsVoice ||
+        nextStyle !== speechStyle ||
+        nextProactive !== proactiveAlerts ||
         (h.hud_theme && h.hud_theme !== hudTheme)
       ) {
         currentMode = h.mode || currentMode;
         micEnabled = Boolean(h.mic_enabled);
         cameraEnabled = nextCam;
         languageMode = h.language_mode || languageMode;
+        ttsVoice = nextVoice;
+        speechStyle = nextStyle;
+        proactiveAlerts = nextProactive;
         hudTheme = h.hud_theme || hudTheme;
         if (Date.now() >= layoutHoldUntil) {
           setWindowLayout(currentMode === 'overlay' ? 'overlay' : currentMode === 'island' ? 'island' : 'full');

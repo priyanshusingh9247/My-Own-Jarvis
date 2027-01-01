@@ -15,6 +15,7 @@ _START_TIME = time.monotonic()
 _CPU_BRAND_CACHE: str | None = None
 _WEATHER_CACHE: dict[str, Any] = {"fetched_at": 0.0, "data": None}
 _LAST_NET = {"ts": 0.0, "sent": 0, "recv": 0}
+_LAST_APP_CACHE = {"ts": 0.0, "name": "Jarvis"}
 _SELF_APP_NAMES = {"electron", "jarvis", "j.a.r.v.i.s."}
 _LAST_EXTERNAL_APP: str | None = None
 
@@ -23,8 +24,11 @@ def is_self_app(name: str | None) -> bool:
     return not name or name.strip().lower() in _SELF_APP_NAMES
 
 
-def _active_app() -> str:
+def _active_app(max_age: float = 0.0) -> str:
     global _LAST_EXTERNAL_APP
+    now = time.monotonic()
+    if max_age > 0.0 and (now - _LAST_APP_CACHE["ts"]) < max_age:
+        return str(_LAST_APP_CACHE["name"])
     try:
         out = subprocess.check_output(
             [
@@ -38,9 +42,12 @@ def _active_app() -> str:
         ).strip()
         if out and not is_self_app(out):
             _LAST_EXTERNAL_APP = out
-        return out or "Jarvis"
+        val = out or "Jarvis"
+        _LAST_APP_CACHE["ts"] = now
+        _LAST_APP_CACHE["name"] = val
+        return val
     except Exception:
-        return "Jarvis"
+        return str(_LAST_APP_CACHE["name"] or "Jarvis")
 
 
 def get_target_external_app() -> str | None:
@@ -111,7 +118,7 @@ def collect_telemetry() -> dict[str, Any]:
         "net_up_kbps": up_kbps,
         "net_down_kbps": down_kbps,
         "uptime_seconds": boot_age,
-        "active_app": _active_app(),
+        "active_app": _active_app(max_age=4.0),
         "weather": _WEATHER_CACHE["data"],
     }
 

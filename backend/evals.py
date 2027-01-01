@@ -18,9 +18,20 @@ from backend.agent import (
     resolve_mac_app,
 )
 from backend.app_context import AllAppsContextEngine, _parse_lsappinfo
-from backend.audio_engine import is_stop_command
+from backend.audio_engine import (
+    detect_speech_prosody,
+    humanize_spoken_text,
+    is_likely_tts_echo,
+    is_pause_and_listen_command,
+    is_stop_command,
+    strip_barge_prefix,
+)
+from backend.command_orchestrator import parse_compound_browser_plan, parse_ordinal_index, split_compound_clauses
+from backend.companion import CompanionEngine, detect_user_mood_cue
 from backend.config import JarvisSettings, save_settings
+from backend.docker_sandbox import get_container_logs
 from backend.gesture_ml import load_gesture_model
+from backend.life_os import LifeOSEngine
 from backend.memory import HybridMemoryEngine
 from backend.security import (
     check_sandbox_code_safety,
@@ -30,6 +41,7 @@ from backend.security import (
     validate_index_path,
     validate_local_origin_and_host,
     validate_mailto_fields,
+    validate_public_fetch_url,
     validate_terminal_command,
     verify_session_token,
 )
@@ -84,9 +96,28 @@ async def run_eval_suite(agent: Any) -> dict[str, Any]:
         ("switch off my mic", "mic:off"),
         ("turn off mic and cam", "devices:off"),
         ("mic aur cam band karo", "devices:off"),
+        ("what is the time in Tokyo", "productivity:world_clock"),
+        ("convert 10 km to miles", "productivity:unit"),
+        ("convert 72 f to c", "productivity:unit"),
+        ("switch voice to emma", "voice_persona:bf_emma"),
+        ("switch voice to george", "voice_persona:bm_george"),
+        ("good morning jarvis", "companion:greeting"),
+        ("proactive alerts off", "companion:alerts_off"),
+        ("proactive alerts on", "companion:alerts_on"),
+        ("concise mode", "speech_style:concise"),
+        ("detailed mode", "speech_style:detailed"),
+        ("natural mode", "speech_style:natural"),
+        ("flip a coin", "decision:coin"),
+        ("roll a die", "decision:dice"),
+        ("pick between tea or coffee", "decision:pick"),
+        ("what should i do next", "life:prioritize"),
+        ("wind down", "routine:wind_down"),
     ]
     saved_cam = agent.settings.camera_enabled
     saved_mic = agent.settings.mic_enabled
+    saved_voice = agent.settings.tts_voice
+    saved_proactive = agent.settings.proactive_alerts
+    saved_style = agent.settings.speech_style
     for prompt, expected_action in nlu_cases:
         t0 = time.monotonic()
         res = await agent.fast_path(prompt)
@@ -103,10 +134,14 @@ async def run_eval_suite(agent: Any) -> dict[str, Any]:
             }
         )
     agent.settings.camera_enabled = saved_cam
+    agent.settings.proactive_alerts = saved_proactive
+    agent.settings.speech_style = saved_style
     if getattr(agent, "mic_controller", None) is not None:
         agent.mic_controller.set_mic_enabled(saved_mic)
+        agent.mic_controller.set_tts_voice(saved_voice)
     else:
         agent.settings.mic_enabled = saved_mic
+        agent.settings.tts_voice = saved_voice
     save_settings(agent.settings)
 
     # 2. Stop / Interrupt Classifier Evaluation
@@ -116,6 +151,37 @@ async def run_eval_suite(agent: Any) -> dict[str, Any]:
         results.append({"suite": "Stop_BargeIn", "case": f"pos:{sp}", "ok": is_stop_command(sp), "latency_ms": 0.1})
     for sn in stop_negatives:
         results.append({"suite": "Stop_BargeIn", "case": f"neg:{sn}", "ok": not is_stop_command(sn), "latency_ms": 0.1})
+
+    # 2b. Full-Duplex Mid-Answer Barge-In & Pause-to-Listen Evaluation
+    spoken_sample = "The capital of France is Paris and the weather in the city is sunny on this page."
+    barge_echo_ok = (
+        is_likely_tts_echo("capital france paris weather", spoken_sample)
+        and not is_likely_tts_echo("wait", spoken_sample)
+        and not is_likely_tts_echo("pause", spoken_sample)
+        and not is_likely_tts_echo("mute", spoken_sample)
+        and not is_likely_tts_echo("next", spoken_sample)
+        and not is_likely_tts_echo("skip", spoken_sample)
+        and not is_likely_tts_echo("scroll", spoken_sample)
+        and not is_likely_tts_echo("play the second song", spoken_sample)
+        and not is_likely_tts_echo("open chrome in full screen", spoken_sample)
+    )
+    pause_ok = (
+        all(is_pause_and_listen_command(p) for p in ("wait", "hold on", "listen", "jarvis wait", "suno", "ek minute", "wait a second", "सुनो"))
+        and not is_pause_and_listen_command("wait open chrome")
+        and not is_pause_and_listen_command("actually play the second song")
+        and strip_barge_prefix("wait, open chrome in full screen") == "open chrome in full screen"
+        and strip_barge_prefix("actually play the second song") == "play the second song"
+        and strip_barge_prefix("no, scroll down") == "scroll down"
+    )
+    results.append(
+        {
+            "suite": "BargeIn_FullDuplex",
+            "case": "echo_vs_mid_answer_cmds_pause_and_prefix_strip",
+            "ok": bool(barge_echo_ok and pause_ok),
+            "latency_ms": 0.2,
+            "detail": f"echo={barge_echo_ok}, pause={pause_ok}",
+        }
+    )
 
     # 3. Acoustic VAD Separation (Silence vs Normal & Soft 1kHz Voiced Tone)
     vad = NeuralVAD()
@@ -564,14 +630,100 @@ async def run_eval_suite(agent: Any) -> dict[str, Any]:
     mail_ok = not validate_mailto_fields("a@b.com\r\nBcc: evil@x.com", "hi", "body")[0]
     osa_esc = '\\"' in escape_applescript_str('Evil" & do shell script "id') and "\n" not in escape_applescript_str("a\nb")
     tok_bad = not verify_session_token("invalid-short-token")
-    sec_ok = bool(cmd_sec_ok and py_bad_ast and py_dunder and js_bad_ast and url_bad and cap_ok and idx_ok and hdr_ok and mail_ok and osa_esc and tok_bad)
+    ssrf_ok = (
+        not validate_public_fetch_url("http://127.0.0.1:8765/api/health")[0]
+        and not validate_public_fetch_url("http://169.254.169.254/latest/meta-data")[0]
+        and not validate_public_fetch_url("http://192.168.1.1/")[0]
+        and not validate_public_fetch_url("file:///etc/passwd")[0]
+    )
+    echo_ok = is_likely_tts_echo("welcome home priyanshu", "welcome home priyanshu") and not is_likely_tts_echo(
+        "open google chrome", "welcome home priyanshu"
+    )
+    dk_log_ok = (not get_container_logs("--help;id")["ok"]) and (not get_container_logs("../etc/passwd")["ok"])
+    mem_comp = CompanionEngine(JarvisSettings(), HybridMemoryEngine(), agent.app_context, agent.earth)
+    tod_ok = mem_comp.time_of_day_label() in ("late night", "morning", "afternoon", "evening", "late evening")
+    mood_ok = (
+        "stressed" in detect_user_mood_cue("I am super stressed about this deadline").lower()
+        and "win" in detect_user_mood_cue("I nailed it and passed!").lower()
+        and detect_user_mood_cue("What time is it?") == ""
+    )
+    prosody_ok = (
+        detect_speech_prosody("Urgent battery alert!", 1.05) > 1.05
+        and detect_speech_prosody("Good night, take a breath.", 1.05) < 1.05
+        and "versus" in humanize_spoken_text("A vs B in 15 mins")
+    )
+    with tempfile.TemporaryDirectory() as td_life:
+        lo = LifeOSEngine(db_path=Path(td_life) / "life_eval.db")
+        t1 = lo.add_task("Finish CNN Lab", priority="high")
+        t2 = lo.add_task("Buy milk", priority="low")
+        h1 = lo.add_habit("LeetCode")
+        hc = lo.checkin_habit(h1["id"])
+        lo.add_journal("Shipped Life OS", kind="win")
+        lo.record_focus_session("Deep Coding", 45)
+        nxt = lo.prioritize_next()
+        done_t1 = lo.complete_task("CNN Lab")
+        ov = lo.overview()
+        life_ok = bool(
+            t1["ok"] and t2["ok"] and hc["streak"] == 1 and hc["done_today"]
+            and nxt["pick"]["item"]["id"] == t1["id"]
+            and done_t1["ok"] and ov["stats"]["focus_minutes_today"] == 45
+            and ov["stats"]["done_tasks_today"] == 1 and ov["stats"]["pending_tasks"] == 1
+        )
+    p_en = parse_compound_browser_plan("chrome on full screen and open youtube and play kesariya")
+    p_hi = parse_compound_browser_plan("chrome ko full screen mein kholo aur usme youtube open karo phir youtube par believer song bajao")
+    p_fs_off = parse_compound_browser_plan("exit full screen")
+    p_tab = parse_compound_browser_plan("new tab")
+    p_nth = parse_compound_browser_plan("play the second song")
+    p_nth_hi = parse_compound_browser_plan("dusra gaana bajao")
+    p_yts = parse_compound_browser_plan("search lofi beats on youtube")
+    p_next = parse_compound_browser_plan("next song")
+    p_pl_name = parse_compound_browser_plan("play arijit singh playlist on youtube")
+    p_pl_nth = parse_compound_browser_plan("open the second playlist")
+    p_pl_ocr = parse_compound_browser_plan("click on playlist")
+    p_chain = split_compound_clauses("open terminal and lower volume")
+    orch_ok = bool(
+        p_en and p_en["kind"] == "youtube_play" and p_en["browser"] == "Google Chrome" and p_en["fullscreen"] is True and p_en["query"] == "kesariya"
+        and p_hi and p_hi["kind"] == "youtube_play" and p_hi["browser"] == "Google Chrome" and p_hi["fullscreen"] is True and p_hi["query"] == "believer"
+        and p_fs_off and p_fs_off["kind"] == "fullscreen" and p_fs_off["enable"] is False
+        and p_tab and p_tab["kind"] == "browser_key" and p_tab["action"] == "new_tab"
+        and p_nth and p_nth["kind"] == "youtube_play_nth" and p_nth["index"] == 2
+        and p_nth_hi and p_nth_hi["kind"] == "youtube_play_nth" and p_nth_hi["index"] == 2
+        and p_yts and p_yts["kind"] == "youtube_search" and p_yts["query"] == "lofi beats"
+        and p_next and p_next["kind"] == "browser_key" and p_next["action"] == "next_video"
+        and p_pl_name and p_pl_name["kind"] == "youtube_playlist" and "arijit singh" in p_pl_name["query"]
+        and p_pl_nth and p_pl_nth["kind"] == "youtube_playlist" and p_pl_nth["index"] == 2
+        and p_pl_ocr and p_pl_ocr["kind"] == "ocr_playlist_click"
+        and parse_compound_browser_plan("What is 2 plus 2 in one sentence?") is None
+        and parse_compound_browser_plan("What is the capital of Japan in one sentence?") is None
+        and parse_ordinal_index("3rd result") == 3
+        and len(p_chain) == 2
+    )
+    results.append(
+        {
+            "suite": "Command_Orchestrator",
+            "case": "chrome_fullscreen_youtube_song_hinglish_and_chaining",
+            "ok": orch_ok,
+            "latency_ms": 0.4,
+            "detail": f"en={p_en}, hi={p_hi}, chain={p_chain}",
+        }
+    )
+    results.append(
+        {
+            "suite": "LifeOS_And_HumanVoice",
+            "case": "tasks_habits_streaks_journal_focus_mood_prosody",
+            "ok": bool(life_ok and mood_ok and prosody_ok and tod_ok),
+            "latency_ms": 1.2,
+            "detail": f"life={life_ok}, mood={mood_ok}, prosody={prosody_ok}, tod={tod_ok}",
+        }
+    )
+    sec_ok = bool(cmd_sec_ok and py_bad_ast and py_dunder and js_bad_ast and url_bad and cap_ok and idx_ok and hdr_ok and mail_ok and osa_esc and tok_bad and ssrf_ok and echo_ok and tod_ok and dk_log_ok)
     results.append(
         {
             "suite": "Security_DefenseInDepth",
             "case": "cmd_sandbox_url_path_origin_and_token_guards",
             "ok": sec_ok,
             "latency_ms": 0.8,
-            "detail": f"cmd={cmd_sec_ok}, ast={bool(py_bad_ast and py_dunder and js_bad_ast)}, url={url_bad}, cap={cap_ok}, idx={idx_ok}, hdr={hdr_ok}, mail={mail_ok}, osa={osa_esc}, tok={tok_bad}",
+            "detail": f"cmd={cmd_sec_ok}, ast={bool(py_bad_ast and py_dunder and js_bad_ast)}, url={url_bad}, cap={cap_ok}, idx={idx_ok}, hdr={hdr_ok}, mail={mail_ok}, osa={osa_esc}, tok={tok_bad}, ssrf={ssrf_ok}, echo={echo_ok}",
         }
     )
 

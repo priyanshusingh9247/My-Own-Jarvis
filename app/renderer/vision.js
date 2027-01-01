@@ -726,10 +726,14 @@ export class HolodeskVision {
     }
   }
 
-  _scheduleNext() {
+  _scheduleNext(delayMs = 48) {
     if (!this.running) return;
     if (this.osControl && (document.hidden || !document.hasFocus())) {
-      setTimeout(() => this._loop(), 10);
+      setTimeout(() => this._loop(), Math.max(48, delayMs));
+    } else if (delayMs >= 45) {
+      setTimeout(() => {
+        if (this.running) requestAnimationFrame(() => this._loop());
+      }, delayMs);
     } else {
       requestAnimationFrame(() => this._loop());
     }
@@ -1154,9 +1158,11 @@ export class HolodeskVision {
 
   _loop() {
     if (!this.running) return;
-    this._scheduleNext();
 
-    if (this.video.readyState < 2 || !this.landmarker || !this.video.videoWidth || !this.video.videoHeight) return;
+    if (this.video.readyState < 2 || !this.landmarker || !this.video.videoWidth || !this.video.videoHeight) {
+      this._scheduleNext(90);
+      return;
+    }
     const w = this.canvas.clientWidth || window.innerWidth;
     const h = this.canvas.clientHeight || window.innerHeight;
     if (this.canvas.width !== w || this.canvas.height !== h) {
@@ -1169,6 +1175,7 @@ export class HolodeskVision {
     try {
       res = this.landmarker.detectForVideo(this.video, now);
     } catch {
+      this._scheduleNext(90);
       return;
     }
     this._lastLatencyMs = Math.round((performance.now() - now) * 10) / 10;
@@ -1181,6 +1188,8 @@ export class HolodeskVision {
     }
 
     const rawHands = res?.landmarks || [];
+    // Throttle cleanly: ~20 FPS active tracking, ~8 FPS idle when no hands in frame (slashes CPU/GPU)
+    this._scheduleNext(rawHands.length > 0 ? 48 : 120);
     if (rawHands.length === 0) {
       if (this.harpMode) {
         const hStat = this.laserHarp.updateHands([], [], w, h, now, this.ctx);

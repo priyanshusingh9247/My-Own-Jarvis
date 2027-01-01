@@ -1,0 +1,24 @@
+# Dedicated isolated code-execution sandbox builder & optional hardened test service for J.A.R.V.I.S.
+# Note: The live Jarvis desktop app runs natively on macOS to retain CoreAudio mic/TTS, Metal Ollama GPU,
+# Apple Vision OCR, Accessibility APIs, and the macOS menu bar tray.
+services:
+  jarvis-sandbox:
+    build:
+      context: .
+      dockerfile: docker/sandbox.Dockerfile
+    image: jarvis-sandbox:latest
+    container_name: jarvis-sandbox-check
+    network_mode: none
+    read_only: true
+    user: "65534:65534"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    tmpfs:
+      - /tmp:rw,noexec,nosuid,size=32m
+    mem_limit: 128m
+    memswap_limit: 128m
+    cpus: 0.5
+    pids_limit: 48
+    restart: "no"

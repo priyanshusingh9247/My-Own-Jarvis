@@ -7,6 +7,7 @@ import asyncio
 from collections import deque
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta
+import html as _html
 import json
 import math
 import operator
@@ -18,11 +19,12 @@ import tempfile
 import time
 from typing import Any, Awaitable, Callable
 import xml.etree.ElementTree as ET
+from zoneinfo import ZoneInfo
 
 import httpx
 
 from backend.config import ROOT_DIR
-from backend.security import escape_applescript_str
+from backend.security import escape_applescript_str, validate_public_fetch_url
 
 DATA_DIR = ROOT_DIR / "data"
 TIMERS_PATH = DATA_DIR / "timers.json"
@@ -30,6 +32,47 @@ TIMERS_PATH = DATA_DIR / "timers.json"
 _ARXIV_API = "https://export.arxiv.org/api/query"
 _FX_API = "https://open.er-api.com/v6/latest/{base}"
 _COINGECKO_API = "https://api.coingecko.com/api/v3/simple/price"
+_HN_NEWS_API = "https://hn.algolia.com/api/v1/search"
+
+WORLD_TIMEZONES: dict[str, tuple[str, str]] = {
+    "pune": ("Pune", "Asia/Kolkata"),
+    "mumbai": ("Mumbai", "Asia/Kolkata"),
+    "delhi": ("New Delhi", "Asia/Kolkata"),
+    "india": ("India (IST)", "Asia/Kolkata"),
+    "ist": ("India (IST)", "Asia/Kolkata"),
+    "new york": ("New York", "America/New_York"),
+    "nyc": ("New York", "America/New_York"),
+    "san francisco": ("San Francisco", "America/Los_Angeles"),
+    "los angeles": ("Los Angeles", "America/Los_Angeles"),
+    "seattle": ("Seattle", "America/Los_Angeles"),
+    "chicago": ("Chicago", "America/Chicago"),
+    "london": ("London", "Europe/London"),
+    "uk": ("London", "Europe/London"),
+    "paris": ("Paris", "Europe/Paris"),
+    "berlin": ("Berlin", "Europe/Berlin"),
+    "zurich": ("Zurich", "Europe/Zurich"),
+    "dubai": ("Dubai", "Asia/Dubai"),
+    "tokyo": ("Tokyo", "Asia/Tokyo"),
+    "japan": ("Tokyo", "Asia/Tokyo"),
+    "seoul": ("Seoul", "Asia/Seoul"),
+    "singapore": ("Singapore", "Asia/Singapore"),
+    "sydney": ("Sydney", "Australia/Sydney"),
+    "toronto": ("Toronto", "America/Toronto"),
+    "utc": ("UTC", "UTC"),
+}
+
+_UNIT_FACTORS: dict[str, tuple[str, float]] = {
+    "m": ("len", 1.0), "meter": ("len", 1.0), "meters": ("len", 1.0),
+    "km": ("len", 1000.0), "kilometer": ("len", 1000.0), "kilometers": ("len", 1000.0),
+    "cm": ("len", 0.01), "mm": ("len", 0.001),
+    "mi": ("len", 1609.344), "mile": ("len", 1609.344), "miles": ("len", 1609.344),
+    "ft": ("len", 0.3048), "foot": ("len", 0.3048), "feet": ("len", 0.3048),
+    "in": ("len", 0.0254), "inch": ("len", 0.0254), "inches": ("len", 0.0254),
+    "kg": ("mass", 1.0), "kilogram": ("mass", 1.0), "kilograms": ("mass", 1.0),
+    "g": ("mass", 0.001), "gram": ("mass", 0.001), "grams": ("mass", 0.001),
+    "lb": ("mass", 0.45359237), "lbs": ("mass", 0.45359237), "pound": ("mass", 0.45359237), "pounds": ("mass", 0.45359237),
+    "mb": ("data", 1.0), "gb": ("data", 1024.0), "tb": ("data", 1048576.0), "kb": ("data", 1.0 / 1024.0),
+}
 
 _SECRET_CLIP_RE = re.compile(
     r"(?:sk-[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN .*KEY-----|bearer\s+[A-Za-z0-9._-]{20,})",
@@ -436,3 +479,73 @@ class ProductivityEngine:
                 return {"ok": True, "amount": amount, "from": s, "to": d, "rate": round(rate, 4), "result": round(amount * rate, 2)}
         except Exception as exc:
             return {"ok": False, "error": str(exc)}
+
+    async def get_tech_news(self, topic: str = "", limit: int = 5) -> dict[str, Any]:
+        q = (topic or "").strip()[:120]
+        params: dict[str, Any] = {"hitsPerPage": max(1, min(8, limit))}
+        if q:
+            params["query"] = q
+            params["tags"] = "story"
+        else:
+            params["tags"] = "front_page"
+        try:
+            async with httpx.AsyncClient(timeout=6.0) as client:
+                r = await client.get(_HN_NEWS_API, params=params)
+                r.raise_for_status()
+                hits = r.json().get("hits") or []
+            stories = [
+                {
+                    "title": str(h.get("title") or "").strip(),
+                    "url": str(h.get("url") or f"https://news.ycombinator.com/item?id={h.get('objectID','')}"),
+                    "points": int(h.get("points") or 0),
+                    "comments": int(h.get("num_comments") or 0),
+                }
+                for h in hits
+                if h.get("title")
+            ][:limit]
+            return {"ok": True, "topic": q or "top tech", "stories": stories}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    async def fetch_webpage_text(self, url: str) -> dict[str, Any]:
+        ok_u, clean_or_err = validate_public_fetch_url(url)
+        if not ok_u:
+            return {"ok": False, "error": clean_or_err}
+        try:
+            async with httpx.AsyncClient(timeout=7.0, follow_redirects=False) as client:
+                r = await client.get(clean_or_err, headers={"User-Agent": "JarvisReader/1.0"})
+                r.raise_for_status()
+                raw = r.text[:120_000]
+            txt = re.sub(r"(?is)<(script|style|noscript|svg)[^>]*>.*?</\1>", " ", raw)
+            txt = re.sub(r"<[^>]+>", " ", txt)
+            txt = re.sub(r"\s+", " ", _html.unescape(txt)).strip()
+            return {"ok": True, "url": clean_or_err, "text": txt[:6000]}
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+    @staticmethod
+    def lookup_world_clock(place_query: str) -> dict[str, Any] | None:
+        q = (place_query or "").strip().lower()
+        for key, (label, tz_id) in WORLD_TIMEZONES.items():
+            if key in q:
+                dt = datetime.now(ZoneInfo(tz_id))
+                return {"ok": True, "place": label, "time_str": dt.strftime("%I:%M %p"), "day_str": dt.strftime("%A, %d %b")}
+        return None
+
+    @staticmethod
+    def convert_units(amount: float, src: str, dst: str) -> dict[str, Any] | None:
+        s = src.strip().lower()
+        d = dst.strip().lower()
+        temp_aliases = {"c": "c", "celsius": "c", "centigrade": "c", "f": "f", "fahrenheit": "f", "k": "k", "kelvin": "k"}
+        if s in temp_aliases and d in temp_aliases:
+            ts, td = temp_aliases[s], temp_aliases[d]
+            c_val = amount if ts == "c" else (amount - 32.0) * 5.0 / 9.0 if ts == "f" else amount - 273.15
+            res = c_val if td == "c" else (c_val * 9.0 / 5.0 + 32.0) if td == "f" else c_val + 273.15
+            return {"ok": True, "amount": amount, "from": s, "to": d, "result": round(res, 2)}
+        if s in _UNIT_FACTORS and d in _UNIT_FACTORS:
+            cat_s, fac_s = _UNIT_FACTORS[s]
+            cat_d, fac_d = _UNIT_FACTORS[d]
+            if cat_s == cat_d:
+                res = (amount * fac_s) / fac_d
+                return {"ok": True, "amount": amount, "from": s, "to": d, "result": round(res, 4)}
+        return None

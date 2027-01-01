@@ -138,12 +138,14 @@
       <div class="section-label">VOICE & SENSORS</div>
       <div class="sensor-pills">
         <span class="pill" id="pill-stt">STT: LOADING</span>
-        <span class="pill" id="pill-tts">TTS: BRITISH</span>
+        <span class="pill clickable" id="pill-tts" title="Click to cycle Voice Persona (George / Lewis / Emma / Daniel)">TTS: GEORGE</span>
+        <span class="pill clickable ok" id="pill-pulse" title="Click to toggle Proactive Ambient Companion Alerts">PULSE: ON</span>
         <span class="pill" id="pill-lang">HEAR: AUTO (EN/HI)</span>
         <span class="pill" id="pill-cam">CAM: ON</span>
         <span class="pill" id="pill-clap">CLAP: ARMED</span>
         <span class="pill" id="pill-screen">SCR: READY</span>
         <span class="pill" id="pill-ax">AX: CHECK</span>
+        <span class="pill clickable" id="pill-docker" title="Click to verify Docker isolated code sandbox & inspect running containers">SBX: CHECK</span>
         <span class="pill clickable" id="pill-apps" title="Click to sync & inspect all connected macOS apps">APPS: SYNC</span>
         <span class="pill clickable" id="pill-voice-id" title="Click to enroll or configure Priyanshu's exclusive Voice Biometrics">VOICE ID: ENROLL</span>
       </div>
@@ -198,7 +200,7 @@
           <span class="deck-title">SPATIAL CARDS</span>
         </button>
         <button class="deck-btn" id="btn-deck-sigil">
-          <span class="deck-kicker">$1+$P VISION</span>
+          <span class="deck-kicker">1F GLYPH AI</span>
           <span class="deck-title">SIGIL DRAW</span>
         </button>
       </div>
@@ -658,8 +660,10 @@
             <button class="hud-btn mini accent" data-quick-timer="5" data-timer-label="5m Timer">5m TIMER</button>
             <button class="hud-btn mini accent" data-quick-timer="25" data-timer-label="Pomodoro Focus">25m POMODORO</button>
             <button class="hud-btn mini" data-routine="briefing">DAILY BRIEFING</button>
+            <button class="hud-btn mini accent" data-routine="focus">DEEP WORK</button>
             <button class="hud-btn mini" data-routine="coding">CODING MODE</button>
             <button class="hud-btn mini" data-routine="study">STUDY MODE</button>
+            <button class="hud-btn mini" data-routine="wind_down">WIND DOWN</button>
             <button class="hud-btn mini" data-routine="earth_watch">EARTH WATCH</button>
             <button class="hud-btn mini warn" id="btn-timer-cancel-all">CLEAR TIMERS</button>
           </div>
@@ -698,12 +702,48 @@
 
           <div class="holo-divider"></div>
           <div class="holo-sub">SMART CLIPBOARD & REAL-TIME TOOLS</div>
-          <div class="ml-row">
+          <div class="ml-row" style="flex-wrap:wrap;">
             <button class="hud-btn mini" id="btn-clip-refresh">REFRESH CLIPBOARD</button>
             <button class="hud-btn mini accent" id="btn-clip-summarize">SUMMARIZE LAST</button>
             <button class="hud-btn mini" id="btn-fx-quick">USD→INR & BTC</button>
+            <button class="hud-btn mini accent" id="btn-news-quick">TECH NEWS</button>
           </div>
           <pre class="ml-out" id="clipboard-output" style="max-height:165px;">Clipboard ring empty (secrets are automatically skipped).</pre>
+        </div>
+
+        <div class="ml-card">
+          <div class="holo-sub">TASKS & DAILY PRIORITY BOARD</div>
+          <div class="life-stats-bar" id="life-stats-bar">Focus today: 0m • Done: 0 • Pending: 0</div>
+          <div class="ml-row">
+            <select id="select-task-prio" style="max-width:96px;">
+              <option value="normal">Normal</option>
+              <option value="high">High</option>
+              <option value="low">Low</option>
+            </select>
+            <input type="text" id="input-task-title" placeholder="Add persistent task (e.g. Finish CNN lab)" />
+            <button class="hud-btn accent" id="btn-task-add">ADD</button>
+          </div>
+          <div class="life-list" id="life-tasks-list">No pending tasks yet.</div>
+        </div>
+
+        <div class="ml-card">
+          <div class="holo-sub">HABIT STREAKS & QUICK JOURNAL</div>
+          <div class="ml-row">
+            <input type="text" id="input-habit-name" placeholder="Track daily habit (e.g. LeetCode, Workout)" />
+            <button class="hud-btn accent" id="btn-habit-add">TRACK</button>
+          </div>
+          <div class="life-habits-row" id="life-habits-list">No daily habits tracked yet.</div>
+          <div class="holo-divider"></div>
+          <div class="ml-row">
+            <select id="select-journal-kind" style="max-width:88px;">
+              <option value="win">Win</option>
+              <option value="note">Note</option>
+              <option value="idea">Idea</option>
+            </select>
+            <input type="text" id="input-journal-text" placeholder="Log quick win, thought, or reflection..." />
+            <button class="hud-btn" id="btn-journal-add">LOG</button>
+          </div>
+          <pre class="ml-out" id="life-journal-out" style="max-height:92px;">No journal entries yet.</pre>
         </div>
       </div>
     </div>

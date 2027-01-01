@@ -17,7 +17,7 @@ CONFIG_PATH = ROOT_DIR / "jarvis_config.json"
 @dataclass
 class JarvisSettings:
     ollama_host: str = "http://127.0.0.1:11434"
-    ollama_model: str = "qwen2.5:7b"
+    ollama_model: str = "qwen2.5:3b"
     stt_model: str = "small"
     stt_language: str = "auto"  # "auto" (EN+HI+Hinglish), "hi", "en"
     tts_backend: str = "kokoro"  # "kokoro" or "macos_say"
@@ -35,9 +35,11 @@ class JarvisSettings:
     hud_theme: str = "cyan"
     voice_lock_enabled: bool = True
     voice_threshold: float = 0.48
+    proactive_alerts: bool = True
+    speech_style: str = "natural"  # "natural" | "concise"
     server_host: str = "127.0.0.1"
     server_port: int = 8765
-    extra_voices: list[str] = field(default_factory=lambda: ["bm_george", "bm_lewis", "Daniel"])
+    extra_voices: list[str] = field(default_factory=lambda: ["bm_george", "bm_lewis", "bf_emma", "Daniel"])
 
 
 def load_settings() -> JarvisSettings:

@@ -16,6 +16,7 @@ from typing import Any
 import httpx
 
 from backend.config import ROOT_DIR
+from backend.docker_sandbox import is_docker_sandbox_ready, run_in_docker_sandbox
 from backend.security import check_sandbox_code_safety
 from backend.telemetry import _active_app
 
@@ -141,10 +142,32 @@ def _run_python_sandbox_check(code: str, problem_text: str = "") -> list[str]:
     # If problem expects pre-created files in cwd, skip strict file I/O assertion
     skip_stdout = "already exist in the working directory" in (problem_text or "").lower()
     errs: list[str] = []
+    use_docker = is_docker_sandbox_ready()
     with tempfile.TemporaryDirectory() as td:
         safe_env = {"PATH": "/usr/bin:/bin", "HOME": td, "TMPDIR": td, "PYTHONNOUSERSITE": "1"}
         for idx, (sin, exp) in enumerate(samples, 1):
             try:
+                if use_docker:
+                    dres = run_in_docker_sandbox(s, lang="python", stdin_data=sin + "\n", timeout_sec=2.5)
+                    if dres.get("used_docker"):
+                        if dres.get("timed_out"):
+                            errs.append(f"Example {idx} timed out (infinite loop or waiting for extra input) on input={sin!r}")
+                            break
+                        if not dres.get("ok"):
+                            tb = (dres.get("stderr") or "").strip().splitlines()
+                            last_err = tb[-1] if tb else f"exit code {dres.get('returncode')}"
+                            if "FileNotFoundError" in last_err and skip_stdout:
+                                continue
+                            errs.append(f"Example {idx} crashed ({last_err}) on input={sin!r}")
+                            break
+                        got = (dres.get("stdout") or "").strip()
+                        got_norm = "\n".join(line.strip() for line in got.splitlines() if line.strip())
+                        exp_norm = "\n".join(line.strip() for line in exp.splitlines() if line.strip())
+                        if not skip_stdout and got_norm != exp_norm:
+                            if idx == 1 or "append" not in (problem_text or "").lower():
+                                errs.append(f"Example {idx} mismatch on input={sin!r}: expected={exp_norm!r}, got={got_norm!r}")
+                                break
+                        continue
                 proc = subprocess.run(
                     [sys.executable, "-I", "-c", s],
                     input=sin + "\n",
@@ -275,6 +298,28 @@ def _run_multi_lang_check(code: str, problem_text: str = "", lang: str = "python
         if not node_bin or not Path(node_bin).exists():
             return []
         use_esm = bool(re.search(r"(?m)^\s*(?:import\s+[\w{*]|\s*export\s+)", s)) and "require(" not in s
+        if is_docker_sandbox_ready():
+            chk_d = run_in_docker_sandbox(s, lang="nodejs", syntax_only=True, esm=use_esm, timeout_sec=3.0)
+            if chk_d.get("used_docker"):
+                if not chk_d.get("ok"):
+                    err = (chk_d.get("stderr") or chk_d.get("stdout") or "").strip().splitlines()
+                    return [f"JavaScript SyntaxError: {' '.join(err[-3:])[:220]}"]
+                samples = _extract_sample_tests(problem_text)
+                if samples and lang == "nodejs" and "http.createserver" not in s.lower() and "express(" not in s.lower():
+                    for idx, (sin, exp) in enumerate(samples[:2], 1):
+                        dproc = run_in_docker_sandbox(s, lang="nodejs", stdin_data=sin + "\n", esm=use_esm, timeout_sec=2.5)
+                        if dproc.get("timed_out"):
+                            return [f"Node Example {idx} timed out inside isolated Docker sandbox"]
+                        if not dproc.get("ok"):
+                            err = (dproc.get("stderr") or "").strip().splitlines()
+                            if err:
+                                return [f"Node Example {idx} runtime error: {err[-1][:180]}"]
+                        elif exp:
+                            got_norm = "\n".join(l.strip() for l in (dproc.get("stdout") or "").splitlines() if l.strip())
+                            exp_norm = "\n".join(l.strip() for l in exp.splitlines() if l.strip())
+                            if got_norm and got_norm != exp_norm and "already exist" not in problem_text.lower():
+                                return [f"Node Example {idx} mismatch: expected={exp_norm!r}, got={got_norm!r}"]
+                return []
         suffix = ".mjs" if use_esm else ".js"
         with tempfile.TemporaryDirectory() as td:
             p = Path(td) / f"check{suffix}"
