@@ -47,7 +47,8 @@ _INPUT_KEYBOARD = 1
 
 
 def _ps_quote(raw: str) -> str:
-    return "'" + (raw or "").replace("'", "''") + "'"
+    clean = re.sub(r"[\x00-\x08\x0b\x0c\x0e-\x1f]", "", raw or "")
+    return "'" + clean.replace("'", "''") + "'"
 
 
 def _run_ps(script: str, timeout: float = 5.0, input_text: str | None = None) -> subprocess.CompletedProcess[str]:
@@ -225,6 +226,10 @@ def open_url_in_browser(url: str, browser: str = "chrome", fullscreen: bool = Fa
     """Open a pre-validated HTTP/HTTPS URL on Windows, optionally pressing F11 for fullscreen."""
     if not IS_WIN:
         return {"ok": False, "error": "Not on Windows"}
+    u = (url or "").strip()
+    if not u or u.startswith("-") or not u.lower().startswith(("http://", "https://")) or re.search(r"[\s\x00-\x1f\x7f]", u):
+        return {"ok": False, "error": "Rejected unsafe URL"}
+    url = u
     b_low = (browser or "").lower()
     opened = False
     if "chrome" in b_low:

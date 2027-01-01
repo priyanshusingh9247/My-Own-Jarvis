@@ -135,21 +135,39 @@ jobs:
       - name: Install minimal runtime deps
         run: python -m pip install -q psutil httpx numpy
 
-      - name: Check Python syntax and Windows adapter imports
+      - name: Run full Windows security & functional test suite
         shell: bash
         run: |
           python -m compileall -q backend
           JARVIS_PROFILE=eco python - <<'PY'
-          import sys
+          import asyncio, math, os, sys, tempfile
+          from pathlib import Path
           assert sys.platform == "win32"
-          from backend.config import load_settings
-          from backend.platform_win import WinInputController, get_display_bounds
+
+          from backend.config import ROOT_DIR, load_settings
+          from backend.platform_win import WinInputController, _ps_quote, get_display_bounds, open_url_in_browser
           from backend.mac_input import MacInputController
           from backend.telemetry import collect_telemetry
-          from backend.productivity import ProductivityEngine
+          from backend.productivity import ProductivityEngine, safe_eval_math
           from backend.app_context import AllAppsContextEngine
-          from backend.command_orchestrator import parse_compound_browser_plan
+          from backend.command_orchestrator import parse_compound_browser_plan, parse_ordinal_index
+          from backend.life_os import LifeOSEngine
+          from backend.sigil_engine import classify_sigil
+          from backend.security import (
+              check_sandbox_code_safety,
+              get_or_create_session_token,
+              get_security_headers,
+              validate_capture_path,
+              validate_external_url,
+              validate_index_path,
+              validate_local_origin_and_host,
+              validate_mailto_fields,
+              validate_public_fetch_url,
+              validate_terminal_command,
+              verify_session_token,
+          )
 
+          # 1. Eco profile & Windows controller
           s = load_settings()
           assert s.performance_mode == "eco", s
           assert s.ollama_model == "qwen2.5:1.5b", s
@@ -161,12 +179,91 @@ jobs:
           assert w > 0 and h > 0
           t = collect_telemetry()
           assert "cpu_percent" in t and "ram_percent" in t
+
+          # 2. Auth token, CSP, Anti-CSRF & DNS Rebinding
+          tok = get_or_create_session_token()
+          assert len(tok) >= 32 and verify_session_token(tok) and not verify_session_token("bad" * 12)
+          hdrs = get_security_headers(ROOT_DIR / "app" / "renderer", port=8765)
+          assert "default-src 'self'" in hdrs["Content-Security-Policy"]
+          assert "'unsafe-eval'" not in hdrs["Content-Security-Policy"]
+          assert hdrs["X-Frame-Options"] == "DENY"
+          assert validate_local_origin_and_host({"Host": "127.0.0.1:8765"})[0] is True
+          assert validate_local_origin_and_host({"Host": "evil.rebind.com:8765"})[0] is False
+          assert validate_local_origin_and_host({"Host": "127.0.0.1:8765", "Origin": "https://evil.com"})[0] is False
+          assert validate_local_origin_and_host({"Host": "127.0.0.1:8765", "Sec-Fetch-Site": "cross-site"})[0] is False
+
+          # 3. Windows Command Injection, Path Traversal, Device Paths & Env Expansion
+          for bad_cmd in (
+              "rm -rf ~",
+              "ls; id",
+              "echo %TEMP%",
+              "echo %USERPROFILE%\\.ssh",
+              r"C:\Windows\System32\cmd.exe /c whoami",
+              r".\evil.exe",
+              r"type ..\..\jarvis_config.json",
+              r"ls ..\secret",
+              "git -c core.sshCommand=evil status",
+              "git push origin main",
+              "cat .env",
+              r"head sub\.env.local",
+          ):
+              assert not validate_terminal_command(bad_cmd)[0], f"Unsafe command allowed: {bad_cmd}"
+          for good_cmd in ("git status", "pwd", "date"):
+              assert validate_terminal_command(good_cmd)[0], f"Safe command blocked: {good_cmd}"
+
+          for bad_cap in (r"C:\Windows\System32\evil.png", r"..\..\escape.png", "bad.txt", "a\x00b.png"):
+              assert not validate_capture_path(bad_cap)[0], f"Unsafe capture path allowed: {bad_cap}"
+          assert validate_capture_path("win_ok.png")[0] is True
+
+          for bad_idx in (r"\\.\PhysicalDrive0", r"\\?\C:\Windows\System32", r"C:\Windows\System32\config\SAM", str(ROOT_DIR / "data")):
+              assert not validate_index_path(bad_idx)[0], f"Unsafe index path allowed: {bad_idx}"
+
+          # 4. Sandbox AST (including Windows drive letters & UNC paths)
+          assert check_sandbox_code_safety("import os\nprint(1)", "python")
+          assert check_sandbox_code_safety(r"open('C:\\Windows\\win.ini')", "python")
+          assert check_sandbox_code_safety(r"open('\\\\server\\share\\file')", "python")
+          assert check_sandbox_code_safety("const cp = require('child_process');", "nodejs")
+          assert not check_sandbox_code_safety("print(sum([1, 2, 3]))", "python")
+
+          # 5. URL / SSRF / Mailto / PowerShell Quoting & Flag Injection
+          for bad_u in ("javascript:alert(1)", "file:///C:/Windows/win.ini", "http://127.0.0.1:8765/api/chat", "http://169.254.169.254/latest/meta-data/"):
+              assert not validate_external_url(bad_u)[0], f"Unsafe URL allowed: {bad_u}"
+              assert not validate_public_fetch_url(bad_u)[0], f"Unsafe fetch URL allowed: {bad_u}"
+          assert not open_url_in_browser("--remote-debugging-port=9222")["ok"]
+          assert not open_url_in_browser("javascript:alert(1)")["ok"]
+          assert _ps_quote("hi'$(evil)\x00") == "'hi''$(evil)'"
+          assert not validate_mailto_fields("a@b.com\r\nBcc: evil@x.com", "hi", "body")[0]
+
+          # 6. Functional Suites (Clipboard safety, Life OS SQLite, Sigils, Orchestrator, App Context)
           p = ProductivityEngine()
           assert p.create_reminder("test")["ok"] is False
+          assert p.create_calendar_event("test")["ok"] is False
+          assert p.create_note("t", "b")["ok"] is False
+          assert safe_eval_math("24 * 12") == 288
           assert AllAppsContextEngine().get_running_apps_and_windows()["running_apps"] is not None
           assert parse_compound_browser_plan("open youtube in chrome fullscreen and play believer") is not None
-          print("Windows compatibility & eco profile checks passed.")
+          assert parse_compound_browser_plan("What is 2 plus 2 in one sentence?") is None
+          assert parse_ordinal_index("2nd song") == 2
+
+          circle = [{"x": 300 + math.cos(2 * math.pi * i / 32) * 110, "y": 240 + math.sin(2 * math.pi * i / 32) * 110} for i in range(33)]
+          sg = classify_sigil(circle)
+          assert sg["ok"] and sg["label"] == "circle", sg
+
+          with tempfile.TemporaryDirectory() as td:
+              life = LifeOSEngine(db_path=Path(td) / "life.db")
+              t_add = life.add_task("Win CI task", priority="high")
+              assert t_add["ok"] and life.complete_task(t_add["id"])["ok"] and life.delete_task(t_add["id"])["ok"]
+              h_add = life.add_habit("Test Habit")
+              assert h_add["ok"] and life.checkin_habit(h_add["id"])["streak"] >= 1 and life.delete_habit(h_add["id"])["ok"]
+
+          print("WINDOWS_FULL_SECURITY_AND_FUNCTIONAL_SUITE_OK")
           PY
 
-      - name: Check Electron main script syntax
-        run: node --check app/main.js app/preload.js app/setup-assets.js
+      - name: Check Electron main and renderer script syntax
+        shell: bash
+        run: |
+          node --check app/main.js app/preload.js app/setup-assets.js
+          for f in app/renderer/*.js; do
+            node --check "$f"
+          done
+          echo "WINDOWS_JS_SYNTAX_OK"

@@ -42,6 +42,13 @@ _SENSITIVE_PATH_TOKENS = (
     "/etc/shadow",
     "/etc/sudoers",
     "/etc/master.passwd",
+    "system32\\config",
+    "system32/config",
+    "ntuser.dat",
+    "windows\\system32",
+    "windows/system32",
+    "appdata\\roaming\\microsoft\\credentials",
+    "appdata/roaming/microsoft/credentials",
 )
 
 ALLOWLISTED_SHELL_CMDS = frozenset(
@@ -343,6 +350,8 @@ def validate_index_path(raw_path: str) -> tuple[bool, Path | None, str]:
     if not raw_path or "\x00" in raw_path or not raw_path.strip():
         return False, None, "Empty or invalid path"
     clean_raw = raw_path.strip()
+    if clean_raw.startswith(("\\\\.\\", "\\\\?\\")):
+        return False, None, "Windows device paths are disallowed"
     p_in = Path(clean_raw).expanduser()
     if p_in.is_symlink():
         return False, None, "Indexing symlinks directly is disallowed"
@@ -374,28 +383,33 @@ def validate_terminal_command(raw_cmd: str) -> tuple[bool, list[str], str]:
         return False, [], "Empty command"
     if len(cmd) > 240:
         return False, [], "Command exceeds 240 character security limit"
-    if _DANGEROUS_SHELL_CHARS_RE.search(cmd) or "{" in cmd or "}" in cmd:
-        return False, [], "Blocked shell metacharacters, chaining, or redirection"
+    if _DANGEROUS_SHELL_CHARS_RE.search(cmd) or "{" in cmd or "}" in cmd or re.search(r"%[A-Za-z_][A-Za-z0-9_]*%", cmd):
+        return False, [], "Blocked shell metacharacters, chaining, env expansion, or redirection"
+    if re.search(r"(?:^|[/\\\s'\"])\.env(?:\.|[/\\\s'\"]|$)", cmd.lower()):
+        return False, [], "Access to .env secret files is disallowed"
     try:
-        argv = shlex.split(cmd)
+        argv = shlex.split(cmd, posix=(os.name != "nt"))
     except ValueError as exc:
         return False, [], f"Malformed command syntax: {exc}"
     if not argv:
         return False, [], "Empty command"
 
-    prog = Path(argv[0]).name.lower()
-    if "/" in argv[0] and argv[0] not in (f"/bin/{prog}", f"/usr/bin/{prog}", f"/opt/homebrew/bin/{prog}"):
+    raw_prog = argv[0].strip('"').strip("'")
+    if "\\" in raw_prog or re.match(r"^[A-Za-z]:", raw_prog):
+        return False, [], f"Arbitrary Windows/drive binary path rejected: {argv[0]}"
+    prog = Path(raw_prog).name.lower()
+    if "/" in raw_prog and raw_prog not in (f"/bin/{prog}", f"/usr/bin/{prog}", f"/opt/homebrew/bin/{prog}"):
         return False, [], f"Arbitrary binary path rejected: {argv[0]}"
     if prog not in ALLOWLISTED_SHELL_CMDS:
         return False, [], f"Command '{prog}' is not in the safe read-only allowlist"
 
     for arg in argv[1:]:
         low = arg.lower()
-        if ".." in Path(arg).parts:
+        if ".." in Path(arg).parts or "..\\" in low or "../" in low:
             return False, [], "Path traversal ('..') disallowed in command arguments"
         if any(tok in low for tok in _SENSITIVE_PATH_TOKENS):
             return False, [], "Access to protected secret/system paths is disallowed"
-        if re.search(r"(?:^|/)\.env(?:\.|$)", low):
+        if re.search(r"(?:^|[/\\])\.env(?:\.|$)", low):
             return False, [], "Access to .env secret files is disallowed"
 
     if prog == "git":
@@ -451,7 +465,12 @@ def check_sandbox_code_safety(code: str, lang: str = "python") -> list[str]:
                     arg0 = node.args[0]
                     if isinstance(arg0, ast.Constant) and isinstance(arg0.value, str):
                         val = arg0.value.strip()
-                        if val.startswith(("/", "~")) or ".." in Path(val).parts:
+                        if (
+                            val.startswith(("/", "~", "\\\\"))
+                            or bool(re.match(r"^[A-Za-z]:", val))
+                            or ".." in Path(val).parts
+                            or "..\\" in val
+                        ):
                             issues.append(f"Blocked open() outside temp sandbox: {val!r}")
                 elif isinstance(fn, ast.Attribute) and fn.attr in _PY_BLOCKED_DUNDERS:
                     issues.append(f"Blocked reflection dunder call '{fn.attr}'")
