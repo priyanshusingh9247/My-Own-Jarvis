@@ -1,4 +1,4 @@
-FROM python:3.11-alpine
+FROM python:3.15-alpine
 
 # Install Node.js for isolated JS/Node coding-lab verification (zero extra network/root tooling)
 RUN apk add --no-cache nodejs \
