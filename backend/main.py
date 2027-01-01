@@ -569,6 +569,8 @@ async def health(request: Request) -> JSONResponse:
             "tts_voice": _settings.tts_voice,
             "speech_style": _settings.speech_style,
             "proactive_alerts": _settings.proactive_alerts,
+            "quiet_mode": _companion.is_quiet_active(),
+            "audio": _audio.health_info() if _audio else {},
             "hud_theme": _settings.hud_theme,
             "owner_name": _settings.owner_name,
             "timers": _productivity.list_timers(),

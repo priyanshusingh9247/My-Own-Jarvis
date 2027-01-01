@@ -264,6 +264,10 @@ class AudioEngine:
         self._vad = NeuralVAD(SAMPLE_RATE)
         self._voice_id = VoiceVerifier(owner_name=settings.owner_name)
         self._capture_lock = threading.Lock()
+        self._stream_lock = threading.RLock()
+        self._out_stream_lock = threading.Lock()
+        self._watchdog_backoff = 4.5
+        self._watchdog_recoveries = 0
         self._capture_q: queue.Queue[np.ndarray] | None = None
         self._mic_paused = not settings.mic_enabled
         self._hud_mode = "main"
@@ -285,42 +289,63 @@ class AudioEngine:
                     break
 
     def _open_stream(self) -> None:
-        if self._stream is not None:
-            return
-        try:
-            self._stream = sd.InputStream(
-                samplerate=SAMPLE_RATE,
-                channels=1,
-                dtype="float32",
-                blocksize=BLOCK_SAMPLES,
-                latency="low",
-                callback=self._mic_callback,
-            )
-            self._stream.start()
-            self._last_audio_frame_ts = time.monotonic()
-        except Exception as exc:
-            self._stream = None
-            self._emit({"type": "status", "mic": "unavailable", "detail": str(exc)})
+        with self._stream_lock:
+            if self._stream is not None or self._stop_event.is_set() or self._mic_paused:
+                return
+            try:
+                stream = sd.InputStream(
+                    samplerate=SAMPLE_RATE,
+                    channels=1,
+                    dtype="float32",
+                    blocksize=BLOCK_SAMPLES,
+                    latency="low",
+                    callback=self._mic_callback,
+                )
+                stream.start()
+                self._stream = stream
+                self._last_audio_frame_ts = time.monotonic()
+                self._watchdog_backoff = 4.5
+            except Exception as exc:
+                self._stream = None
+                self._emit({"type": "status", "mic": "unavailable", "detail": str(exc)})
 
     def _close_stream(self) -> None:
-        if self._stream is not None:
-            try:
-                self._stream.stop()
-                self._stream.close()
-            except Exception:
-                pass
+        with self._stream_lock:
+            stream = self._stream
             self._stream = None
+            if stream is not None:
+                try:
+                    stream.stop()
+                except Exception:
+                    pass
+                try:
+                    stream.close()
+                except Exception:
+                    pass
 
     def set_mic_enabled(self, enabled: bool) -> None:
-        self._mic_paused = not enabled
-        self.settings.mic_enabled = enabled
-        self._drain_input_queues()
-        if enabled:
-            self._open_stream()
-        else:
-            self._close_stream()
-            self._emit({"type": "listening", "active": False})
-            self._emit({"type": "audio_level", "level": 0.0, "source": "mic"})
+        with self._stream_lock:
+            self._mic_paused = not enabled
+            self.settings.mic_enabled = enabled
+            self._drain_input_queues()
+            if enabled:
+                self._open_stream()
+            else:
+                self._close_stream()
+                self._emit({"type": "listening", "active": False})
+                self._emit({"type": "audio_level", "level": 0.0, "source": "mic"})
+
+    def health_info(self) -> dict[str, Any]:
+        with self._stream_lock:
+            mic_active = self._stream is not None
+        return {
+            "mic_enabled": not self._mic_paused,
+            "mic_stream_active": mic_active,
+            "watchdog_recoveries": self._watchdog_recoveries,
+            "stt_ready": self._whisper_model is not None,
+            "tts_ready": bool(self._kokoro_en_ready or self.settings.tts_backend != "kokoro"),
+            "is_speaking": self._is_speaking,
+        }
 
     def is_mic_enabled(self) -> bool:
         return not self._mic_paused
@@ -376,12 +401,13 @@ class AudioEngine:
             sd.stop()
         except Exception:
             pass
-        stream_ref = self._active_out_stream
-        if stream_ref is not None:
-            try:
-                stream_ref.abort()
-            except Exception:
-                pass
+        with self._out_stream_lock:
+            stream_ref = self._active_out_stream
+            if stream_ref is not None:
+                try:
+                    stream_ref.abort()
+                except Exception:
+                    pass
         if clear_queue:
             while True:
                 try:
@@ -553,14 +579,19 @@ class AudioEngine:
                 frame = self._audio_q.get(timeout=0.1)
             except queue.Empty:
                 if (
-                    not self._mic_paused
+                    not self._stop_event.is_set()
+                    and not self._mic_paused
                     and self._capture_q is None
-                    and (time.monotonic() - self._last_audio_frame_ts) > 4.5
+                    and (time.monotonic() - self._last_audio_frame_ts) > self._watchdog_backoff
                 ):
-                    # Recover seamlessly if macOS sleep/wake or headset switch stalled the PortAudio stream
+                    # Recover safely under _stream_lock with exponential backoff after macOS sleep/wake or headset change
                     self._last_audio_frame_ts = time.monotonic()
-                    self._close_stream()
-                    self._open_stream()
+                    self._watchdog_backoff = min(30.0, self._watchdog_backoff * 2.0)
+                    self._watchdog_recoveries += 1
+                    with self._stream_lock:
+                        if not self._stop_event.is_set() and not self._mic_paused and self._capture_q is None:
+                            self._close_stream()
+                            self._open_stream()
                 continue
 
             if self._mic_paused:
@@ -891,7 +922,8 @@ class AudioEngine:
                     if self.settings.tts_backend == "kokoro" and self._kokoro_en_ready and self._kokoro_en is not None:
                         out_stream = sd.OutputStream(samplerate=24000, channels=1, dtype="float32")
                         out_stream.start()
-                        self._active_out_stream = out_stream
+                        with self._out_stream_lock:
+                            self._active_out_stream = out_stream
                     while not self._should_abort_speech(my_gen):
                         fut = asyncio.run_coroutine_threadsafe(sentence_queue.get(), self.loop)
                         try:
@@ -923,12 +955,16 @@ class AudioEngine:
                             self._speak_macos_say(rem, my_gen)
                 finally:
                     if out_stream is not None:
-                        self._active_out_stream = None
-                        try:
-                            out_stream.stop()
-                            out_stream.close()
-                        except Exception:
-                            pass
+                        with self._out_stream_lock:
+                            self._active_out_stream = None
+                            try:
+                                out_stream.stop()
+                            except Exception:
+                                pass
+                            try:
+                                out_stream.close()
+                            except Exception:
+                                pass
                     self._is_speaking = False
                     self._current_tts_text = ""
                     now_ts = time.monotonic()
@@ -972,7 +1008,8 @@ class AudioEngine:
                 if self.settings.tts_backend == "kokoro" and self._kokoro_en_ready and self._kokoro_en is not None:
                     out_stream = sd.OutputStream(samplerate=24000, channels=1, dtype="float32")
                     out_stream.start()
-                    self._active_out_stream = out_stream
+                    with self._out_stream_lock:
+                        self._active_out_stream = out_stream
                     for s in sentences:
                         eff_speed = detect_speech_prosody(s, self.settings.tts_speed)
                         for _, _, audio in self._kokoro_en(
@@ -991,12 +1028,16 @@ class AudioEngine:
                     self._speak_macos_say(display_text, gen)
             finally:
                 if out_stream is not None:
-                    self._active_out_stream = None
-                    try:
-                        out_stream.stop()
-                        out_stream.close()
-                    except Exception:
-                        pass
+                    with self._out_stream_lock:
+                        self._active_out_stream = None
+                        try:
+                            out_stream.stop()
+                        except Exception:
+                            pass
+                        try:
+                            out_stream.close()
+                        except Exception:
+                            pass
                 self._is_speaking = False
                 self._current_tts_text = ""
                 now_ts = time.monotonic()

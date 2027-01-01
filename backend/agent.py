@@ -8,6 +8,7 @@ import json
 import os
 import re
 import secrets
+import socket
 import subprocess
 import time
 from dataclasses import dataclass, field
@@ -15,6 +16,7 @@ from pathlib import Path
 from typing import Any, Awaitable, Callable
 
 import httpx
+import psutil
 
 from backend.app_context import AllAppsContextEngine
 from backend.audio_engine import VOICE_PERSONAS
@@ -1690,6 +1692,69 @@ class JarvisAgent:
         if any(p in cleaned for p in ("deep work", "focus session", "lock in mode", "start focus")):
             res = await self._run_productivity_routine("focus")
             return {"reply": res["reply"], "tools": ["productivity_action"], "action": "routine:focus"}
+
+        if any(p in cleaned for p in ("end focus", "exit focus", "stop focus mode", "disable quiet mode", "quiet mode off")):
+            self.companion.clear_quiet()
+            return {"reply": "Focus quiet mode ended, sir. Ambient awareness is back online.", "action": "focus:end"}
+
+        if re.search(r"\b(?:check(?: my)? internet|wifi status|ping test|network check|internet status|net chal raha hai|internet check)\b", cleaned):
+            def _probe_net() -> dict[str, Any]:
+                t0 = time.monotonic()
+                try:
+                    with socket.create_connection(("1.1.1.1", 443), timeout=3.0):
+                        ms = round((time.monotonic() - t0) * 1000.0, 1)
+                    return {"ok": True, "latency_ms": ms}
+                except Exception as exc:
+                    return {"ok": False, "error": str(exc)}
+            probe = await asyncio.to_thread(_probe_net)
+            if probe["ok"]:
+                return {"reply": f"Internet is online and responsive, sir — TCP latency to Cloudflare is {probe['latency_ms']:.0f} milliseconds.", "action": "system:network_check"}
+            return {"reply": "I couldn't reach the external network right now, sir. Please check your Wi-Fi connection.", "action": "system:network_check"}
+
+        if re.search(r"\b(?:what(?:\s+s|\s+is|s)?\s+using\s+my\s+ram|what(?:\s+s|\s+is|s)?\s+eating\s+my\s+cpu|top\s+processes|heavy\s+apps|ram\s+kaun\s+kha\s+raha|memory\s+hogs?)\b", cleaned):
+            def _top_ram() -> list[tuple[str, float]]:
+                buckets: dict[str, float] = {}
+                for proc in psutil.process_iter(["name", "memory_info"]):
+                    try:
+                        mi = proc.info.get("memory_info")
+                        nm = str(proc.info.get("name") or "unknown")
+                        if mi:
+                            buckets[nm] = buckets.get(nm, 0.0) + (mi.rss / (1024 * 1024))
+                    except Exception:
+                        continue
+                return sorted(buckets.items(), key=lambda kv: kv[1], reverse=True)[:3]
+            top3 = await asyncio.to_thread(_top_ram)
+            if not top3:
+                return {"reply": "Could not inspect running processes right now, sir.", "action": "system:top_processes"}
+            summary = ", ".join(f"{name} ({mb / 1024:.1f} GB)" if mb >= 1024 else f"{name} ({mb:.0f} MB)" for name, mb in top3)
+            return {"reply": f"Top memory consumers right now are {summary}, sir.", "action": "system:top_processes"}
+
+        if re.search(r"\b(?:jarvis diagnostics?|self check|run diagnostics?|system diagnostics?|health check|sab kaam kar raha hai)\b", cleaned):
+            telem = await asyncio.to_thread(collect_telemetry)
+            dk = await asyncio.to_thread(get_docker_status, False)
+            model_tag = await self.resolve_model()
+            audio_info = (
+                self.mic_controller.health_info()
+                if self.mic_controller is not None and hasattr(self.mic_controller, "health_info")
+                else {}
+            )
+            def _net_ms() -> float | None:
+                t0 = time.monotonic()
+                try:
+                    with socket.create_connection(("1.1.1.1", 443), timeout=2.0):
+                        return round((time.monotonic() - t0) * 1000.0, 1)
+                except Exception:
+                    return None
+            net_ms = await asyncio.to_thread(_net_ms)
+            parts = [
+                f"Model {model_tag}",
+                f"CPU {telem.get('cpu_percent', 0):.0f}% and RAM {telem.get('ram_percent', 0):.0f}%",
+            ]
+            if audio_info:
+                parts.append(f"STT {'ready' if audio_info.get('stt_ready') else 'warming'}, TTS {'ready' if audio_info.get('tts_ready') else 'warming'}, mic stream {'active' if audio_info.get('mic_stream_active') else 'standby'}")
+            parts.append(f"Docker sandbox {'ready' if dk.get('sandbox_ready') else 'offline'}")
+            parts.append(f"internet {net_ms:.0f} ms" if net_ms is not None else "internet unreachable")
+            return {"reply": "Diagnostics complete, sir: " + ", ".join(parts) + ".", "action": "system:diagnostics"}
 
         if any(p in cleaned for p in ("wind down", "wrap up my day", "end my day", "day recap", "evening recap")):
             res = await self._run_productivity_routine("wind_down")

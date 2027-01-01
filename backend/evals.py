@@ -727,6 +727,38 @@ async def run_eval_suite(agent: Any) -> dict[str, Any]:
         }
     )
 
+    # 12. Hero Reliability & Diagnostics (Audio PortAudio locks + top RAM / focus exit / diagnostics routing)
+    import asyncio
+    from backend.audio_engine import AudioEngine
+    ae_dummy = AudioEngine(JarvisSettings(mic_enabled=False), asyncio.get_running_loop(), lambda _p: asyncio.sleep(0), lambda _t, _b: asyncio.sleep(0))
+    hi = ae_dummy.health_info()
+    audio_lock_ok = hasattr(ae_dummy, "_stream_lock") and hasattr(ae_dummy, "_out_stream_lock") and isinstance(hi.get("watchdog_recoveries"), int) and hi.get("mic_stream_active") is False
+    with tempfile.TemporaryDirectory() as td_hero:
+        async def _noop_h(_p: dict[str, Any]) -> None:
+            return None
+        ag_h = JarvisAgent(JarvisSettings(owner_name="Priyanshu"), _noop_h, memory=HybridMemoryEngine(db_path=Path(td_hero) / "m.db"))
+        r_ram = await ag_h.fast_path("what's using my ram")
+        r_ram_hi = await ag_h.fast_path("ram kaun kha raha")
+        r_qf = await ag_h.fast_path("end focus")
+        ag_h.companion.set_quiet_minutes(10.0)
+        r_qf2 = await ag_h.fast_path("disable quiet mode")
+        hero_ok = bool(
+            audio_lock_ok
+            and r_ram and r_ram.get("action") == "system:top_processes"
+            and r_ram_hi and r_ram_hi.get("action") == "system:top_processes"
+            and r_qf and r_qf.get("action") == "focus:end"
+            and r_qf2 and r_qf2.get("action") == "focus:end" and not ag_h.companion.is_quiet_active()
+        )
+    results.append(
+        {
+            "suite": "Hero_Reliability_And_Diagnostics",
+            "case": "audio_stream_locks_top_ram_and_focus_exit",
+            "ok": hero_ok,
+            "latency_ms": 2.0,
+            "detail": f"audio_lock={audio_lock_ok}, ram={r_ram and r_ram.get('action')}, ram_hi={r_ram_hi and r_ram_hi.get('action')}",
+        }
+    )
+
     passed = sum(1 for r in results if r["ok"])
     total = len(results)
     return {
