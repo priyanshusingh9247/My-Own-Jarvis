@@ -2229,6 +2229,7 @@ async function connectAllAppsInteractive() {
 el('pill-apps')?.addEventListener('click', connectAllAppsInteractive);
 
 el('pill-voice-id')?.addEventListener('click', () => {
+  activateModalTab('ml', 'ml-voice');
   el('ml-lab-modal')?.classList.remove('hidden');
   refreshRagStats();
   refreshVoiceIdStatus();
@@ -2544,6 +2545,25 @@ el('earth-search-form')?.addEventListener('submit', async (e) => {
   }
 });
 
+function activateModalTab(group, targetId) {
+  const tabBar = document.querySelector(`.ml-tabs[data-tab-group="${group}"]`);
+  if (!tabBar) return;
+  const modal = tabBar.closest('.ml-dialog');
+  tabBar.querySelectorAll('.ml-tab').forEach((b) => {
+    b.classList.toggle('active', b.dataset.tabTarget === targetId);
+  });
+  modal?.querySelectorAll('.ml-tab-pane').forEach((pane) => {
+    pane.classList.toggle('active', pane.id === targetId);
+  });
+}
+
+document.querySelectorAll('.ml-tabs .ml-tab').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const group = btn.closest('.ml-tabs')?.dataset.tabGroup;
+    if (group && btn.dataset.tabTarget) activateModalTab(group, btn.dataset.tabTarget);
+  });
+});
+
 const openLifeHub = () => {
   el('life-hub-modal')?.classList.remove('hidden');
   refreshProductivityHub();
@@ -2643,6 +2663,7 @@ el('btn-fx-quick')?.addEventListener('click', () => {
 });
 
 el('btn-news-quick')?.addEventListener('click', async () => {
+  activateModalTab('life', 'life-explore');
   const out = el('arxiv-output');
   if (out) out.textContent = 'Pulling latest global tech & AI headlines...';
   try {

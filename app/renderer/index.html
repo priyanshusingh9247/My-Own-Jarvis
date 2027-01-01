@@ -650,100 +650,136 @@
   <section id="life-hub-modal" class="ml-modal hidden">
     <div class="ml-dialog">
       <div class="ml-header">
-        <span>J.A.R.V.I.S. // REAL-LIFE PRODUCTIVITY & INTELLIGENCE HUB</span>
+        <div>
+          <div>LIFE HUB</div>
+          <div class="ml-subtitle">Pick a tab below — simple daily timers, tasks, reminders, and papers</div>
+        </div>
         <button class="hud-btn warn" id="btn-life-close">CLOSE</button>
       </div>
-      <div class="ml-grid">
-        <div class="ml-card">
-          <div class="holo-sub">TIMERS, POMODORO & ONE-CLICK ROUTINES</div>
-          <div class="ml-row" style="flex-wrap:wrap;">
-            <button class="hud-btn mini accent" data-quick-timer="5" data-timer-label="5m Timer">5m TIMER</button>
-            <button class="hud-btn mini accent" data-quick-timer="25" data-timer-label="Pomodoro Focus">25m POMODORO</button>
-            <button class="hud-btn mini" data-routine="briefing">DAILY BRIEFING</button>
-            <button class="hud-btn mini accent" data-routine="focus">DEEP WORK</button>
-            <button class="hud-btn mini" data-routine="coding">CODING MODE</button>
-            <button class="hud-btn mini" data-routine="study">STUDY MODE</button>
-            <button class="hud-btn mini" data-routine="wind_down">WIND DOWN</button>
-            <button class="hud-btn mini" data-routine="earth_watch">EARTH WATCH</button>
-            <button class="hud-btn mini warn" id="btn-timer-cancel-all">CLEAR TIMERS</button>
-          </div>
-          <div class="ml-row">
-            <input type="number" id="input-timer-mins" min="1" max="1440" value="15" style="max-width:72px;" />
-            <input type="text" id="input-timer-label" placeholder="Timer label (e.g. DSA Practice)" />
-            <button class="hud-btn accent" id="btn-timer-start">START</button>
-          </div>
-          <pre class="ml-out" id="life-timers-out">No active timers.</pre>
+      <div class="ml-tabs" data-tab-group="life">
+        <button type="button" class="ml-tab active" data-tab-target="life-today">1. Focus &amp; Tasks</button>
+        <button type="button" class="ml-tab" data-tab-target="life-habits">2. Habits &amp; Journal</button>
+        <button type="button" class="ml-tab" data-tab-target="life-mac">3. Mac Reminders</button>
+        <button type="button" class="ml-tab" data-tab-target="life-explore">4. Papers &amp; News</button>
+      </div>
 
-          <div class="holo-divider"></div>
-          <div class="holo-sub">CREATE REAL APPLE REMINDER / CALENDAR EVENT / NOTE</div>
-          <div class="ml-row">
-            <select id="select-pim-kind" style="max-width:128px;">
-              <option value="reminder">Reminder</option>
-              <option value="event">Calendar Event</option>
-              <option value="note">Apple Note</option>
-            </select>
-            <input type="text" id="input-pim-title" placeholder="Title (e.g. Submit AI Assignment)" />
-            <input type="number" id="input-pim-mins" min="1" value="60" placeholder="In min" style="max-width:80px;" title="Minutes from now (optional for Reminder/Event)" />
+      <div class="ml-tab-pane active" id="life-today">
+        <div class="ml-grid">
+          <div class="ml-card">
+            <div class="holo-sub">Timers &amp; Quick Modes</div>
+            <div class="ml-guide">Click any button to start a timer or switch Jarvis into focus mode.</div>
+            <div class="ml-row" style="flex-wrap:wrap;">
+              <button class="hud-btn mini accent" data-quick-timer="5" data-timer-label="5m Timer">5m Timer</button>
+              <button class="hud-btn mini accent" data-quick-timer="25" data-timer-label="Pomodoro Focus">25m Focus</button>
+              <button class="hud-btn mini" data-routine="briefing">Morning Briefing</button>
+              <button class="hud-btn mini accent" data-routine="focus">Deep Work</button>
+              <button class="hud-btn mini" data-routine="coding">Coding Mode</button>
+              <button class="hud-btn mini" data-routine="study">Study Mode</button>
+              <button class="hud-btn mini" data-routine="wind_down">Wind Down</button>
+              <button class="hud-btn mini" data-routine="earth_watch">Earth Watch</button>
+              <button class="hud-btn mini warn" id="btn-timer-cancel-all">Clear Timers</button>
+            </div>
+            <div class="ml-row">
+              <input type="number" id="input-timer-mins" min="1" max="1440" value="15" style="max-width:72px;" />
+              <input type="text" id="input-timer-label" placeholder="Custom timer (e.g. DSA Practice)" />
+              <button class="hud-btn accent" id="btn-timer-start">START</button>
+            </div>
+            <pre class="ml-out" id="life-timers-out">No active timers.</pre>
           </div>
-          <div class="ml-row">
-            <input type="text" id="input-pim-body" placeholder="Optional details, location, or note body..." />
-            <button class="hud-btn accent" id="btn-pim-save">SAVE IN MAC</button>
+
+          <div class="ml-card">
+            <div class="holo-sub">Today's Tasks</div>
+            <div class="ml-guide">Add what you need to finish today. Saved locally even after restart.</div>
+            <div class="life-stats-bar" id="life-stats-bar">Focus today: 0m • Done: 0 • Pending: 0</div>
+            <div class="ml-row">
+              <select id="select-task-prio" style="max-width:96px;">
+                <option value="normal">Normal</option>
+                <option value="high">High</option>
+                <option value="low">Low</option>
+              </select>
+              <input type="text" id="input-task-title" placeholder="Task (e.g. Finish CNN lab)" />
+              <button class="hud-btn accent" id="btn-task-add">ADD</button>
+            </div>
+            <div class="life-list" id="life-tasks-list">No pending tasks yet.</div>
           </div>
-          <pre class="ml-out" id="pim-output">Create real Reminders, Calendar events, or Apple Notes natively.</pre>
         </div>
+      </div>
 
-        <div class="ml-card">
-          <div class="holo-sub">ARXIV AI/ML RESEARCH RADAR</div>
-          <div class="ml-row">
-            <input type="text" id="input-arxiv-query" value="multimodal agents" placeholder="Search AI/ML topic on ArXiv..." />
-            <button class="hud-btn accent" id="btn-arxiv-search">SEARCH ARXIV</button>
+      <div class="ml-tab-pane" id="life-habits">
+        <div class="ml-grid">
+          <div class="ml-card">
+            <div class="holo-sub">Daily Habits &amp; Streaks</div>
+            <div class="ml-guide">Add a daily habit (like LeetCode or Workout) and tap it once done to build a streak.</div>
+            <div class="ml-row">
+              <input type="text" id="input-habit-name" placeholder="Habit (e.g. LeetCode, Workout)" />
+              <button class="hud-btn accent" id="btn-habit-add">TRACK</button>
+            </div>
+            <div class="life-habits-row" id="life-habits-list">No daily habits tracked yet.</div>
           </div>
-          <pre class="ml-out" id="arxiv-output" style="max-height:175px;">Enter an AI/ML topic to pull live latest preprints from ArXiv.</pre>
 
-          <div class="holo-divider"></div>
-          <div class="holo-sub">SMART CLIPBOARD & REAL-TIME TOOLS</div>
-          <div class="ml-row" style="flex-wrap:wrap;">
-            <button class="hud-btn mini" id="btn-clip-refresh">REFRESH CLIPBOARD</button>
-            <button class="hud-btn mini accent" id="btn-clip-summarize">SUMMARIZE LAST</button>
-            <button class="hud-btn mini" id="btn-fx-quick">USD→INR & BTC</button>
-            <button class="hud-btn mini accent" id="btn-news-quick">TECH NEWS</button>
+          <div class="ml-card">
+            <div class="holo-sub">Quick Journal</div>
+            <div class="ml-guide">Save a quick win, note, or idea in one line.</div>
+            <div class="ml-row">
+              <select id="select-journal-kind" style="max-width:88px;">
+                <option value="win">Win</option>
+                <option value="note">Note</option>
+                <option value="idea">Idea</option>
+              </select>
+              <input type="text" id="input-journal-text" placeholder="Write a quick win or idea..." />
+              <button class="hud-btn accent" id="btn-journal-add">SAVE</button>
+            </div>
+            <pre class="ml-out" id="life-journal-out" style="max-height:140px;">No journal entries yet.</pre>
           </div>
-          <pre class="ml-out" id="clipboard-output" style="max-height:165px;">Clipboard ring empty (secrets are automatically skipped).</pre>
         </div>
+      </div>
 
-        <div class="ml-card">
-          <div class="holo-sub">TASKS & DAILY PRIORITY BOARD</div>
-          <div class="life-stats-bar" id="life-stats-bar">Focus today: 0m • Done: 0 • Pending: 0</div>
-          <div class="ml-row">
-            <select id="select-task-prio" style="max-width:96px;">
-              <option value="normal">Normal</option>
-              <option value="high">High</option>
-              <option value="low">Low</option>
-            </select>
-            <input type="text" id="input-task-title" placeholder="Add persistent task (e.g. Finish CNN lab)" />
-            <button class="hud-btn accent" id="btn-task-add">ADD</button>
+      <div class="ml-tab-pane" id="life-mac">
+        <div class="ml-grid single">
+          <div class="ml-card">
+            <div class="holo-sub">Save Directly to Mac (Reminders / Calendar / Notes)</div>
+            <div class="ml-guide">Pick where to save it, type a title, and Jarvis creates a real entry inside Apple's built-in apps.</div>
+            <div class="ml-row">
+              <select id="select-pim-kind" style="max-width:140px;">
+                <option value="reminder">Reminder</option>
+                <option value="event">Calendar Event</option>
+                <option value="note">Apple Note</option>
+              </select>
+              <input type="text" id="input-pim-title" placeholder="Title (e.g. Submit AI Assignment)" />
+              <input type="number" id="input-pim-mins" min="1" value="60" placeholder="In min" style="max-width:86px;" title="Minutes from now (optional for Reminder/Event)" />
+            </div>
+            <div class="ml-row">
+              <input type="text" id="input-pim-body" placeholder="Optional details, location, or note text..." />
+              <button class="hud-btn accent" id="btn-pim-save">SAVE TO MAC</button>
+            </div>
+            <pre class="ml-out" id="pim-output">Create real Reminders, Calendar events, or Apple Notes natively.</pre>
           </div>
-          <div class="life-list" id="life-tasks-list">No pending tasks yet.</div>
         </div>
+      </div>
 
-        <div class="ml-card">
-          <div class="holo-sub">HABIT STREAKS & QUICK JOURNAL</div>
-          <div class="ml-row">
-            <input type="text" id="input-habit-name" placeholder="Track daily habit (e.g. LeetCode, Workout)" />
-            <button class="hud-btn accent" id="btn-habit-add">TRACK</button>
+      <div class="ml-tab-pane" id="life-explore">
+        <div class="ml-grid">
+          <div class="ml-card">
+            <div class="holo-sub">AI/ML Papers &amp; Tech News</div>
+            <div class="ml-guide">Search latest research papers on ArXiv or grab top live tech headlines.</div>
+            <div class="ml-row">
+              <input type="text" id="input-arxiv-query" value="multimodal agents" placeholder="Topic (e.g. transformers, RL)..." />
+              <button class="hud-btn accent" id="btn-arxiv-search">SEARCH PAPERS</button>
+              <button class="hud-btn mini accent" id="btn-news-quick">TECH NEWS</button>
+            </div>
+            <pre class="ml-out" id="arxiv-output" style="max-height:190px;">Click Search Papers or Tech News to pull live updates.</pre>
           </div>
-          <div class="life-habits-row" id="life-habits-list">No daily habits tracked yet.</div>
-          <div class="holo-divider"></div>
-          <div class="ml-row">
-            <select id="select-journal-kind" style="max-width:88px;">
-              <option value="win">Win</option>
-              <option value="note">Note</option>
-              <option value="idea">Idea</option>
-            </select>
-            <input type="text" id="input-journal-text" placeholder="Log quick win, thought, or reflection..." />
-            <button class="hud-btn" id="btn-journal-add">LOG</button>
+
+          <div class="ml-card">
+            <div class="holo-sub">Clipboard Helper &amp; Live Rates</div>
+            <div class="ml-guide">View or summarize whatever text you just copied (secrets are skipped), or check USD/INR &amp; BTC.</div>
+            <div class="ml-row" style="flex-wrap:wrap;">
+              <button class="hud-btn mini" id="btn-clip-refresh">View Copied Text</button>
+              <button class="hud-btn mini accent" id="btn-clip-summarize">Summarize Copied</button>
+              <button class="hud-btn mini" id="btn-fx-quick">USD→INR &amp; BTC</button>
+            </div>
+            <pre class="ml-out" id="clipboard-output" style="max-height:190px;">Clipboard ring empty (secrets are automatically skipped).</pre>
           </div>
-          <pre class="ml-out" id="life-journal-out" style="max-height:92px;">No journal entries yet.</pre>
         </div>
       </div>
     </div>
@@ -753,67 +789,92 @@
   <section id="ml-lab-modal" class="ml-modal hidden">
     <div class="ml-dialog">
       <div class="ml-header">
-        <span>J.A.R.V.I.S. // AI & ML ENGINEERING LAB</span>
+        <div>
+          <div>ML LAB</div>
+          <div class="ml-subtitle">3 simple ways to teach and test Jarvis — pick one step at a time</div>
+        </div>
         <button class="hud-btn warn" id="btn-ml-close">CLOSE</button>
       </div>
-      <div class="ml-grid">
-        <div class="ml-card">
-          <div class="holo-sub">HYBRID RAG (BM25 + COSINE + RRF) & EPISODIC MEMORY</div>
-          <div class="ml-meta" id="rag-stats">Loading memory stats...</div>
-          <div class="ml-row">
-            <input type="text" id="input-rag-path" value="." placeholder="Folder/file path to index" />
-            <button class="hud-btn accent" id="btn-rag-index">INDEX PATH</button>
-          </div>
-          <div class="ml-row">
-            <input type="text" id="input-mem-fact" placeholder="Remember a fact (e.g. My GPU thesis uses PyTorch)" />
-            <button class="hud-btn" id="btn-mem-save">REMEMBER</button>
-          </div>
-          <div class="ml-row">
-            <input type="text" id="input-mem-search" placeholder="Search Hybrid RAG..." />
-            <button class="hud-btn accent" id="btn-mem-search">SEARCH RRF</button>
-          </div>
-          <pre class="ml-out" id="rag-output">Ready.</pre>
+      <div class="ml-tabs" data-tab-group="ml">
+        <button type="button" class="ml-tab active" data-tab-target="ml-memory">1. Teach Memory</button>
+        <button type="button" class="ml-tab" data-tab-target="ml-voice">2. Voice Lock</button>
+        <button type="button" class="ml-tab" data-tab-target="ml-gestures">3. Hand Gestures &amp; Test</button>
+      </div>
 
-          <div class="holo-divider"></div>
-          <div class="holo-sub">OWNER VOICE BIOMETRICS (PRIYANSHU ONLY)</div>
-          <div class="ml-meta" id="voice-id-status">Checking voiceprint status...</div>
-          <div class="ml-row">
-            <button class="hud-btn accent" id="btn-voice-enroll">CAPTURE SAMPLE (3.2s)</button>
-            <button class="hud-btn" id="btn-voice-test">TEST VERIFY</button>
-            <button class="hud-btn" id="btn-voice-toggle">LOCK: ON</button>
-            <button class="hud-btn warn" id="btn-voice-reset">RESET</button>
+      <div class="ml-tab-pane active" id="ml-memory">
+        <div class="ml-grid single">
+          <div class="ml-card">
+            <div class="holo-sub">Memory &amp; Notes Search</div>
+            <div class="ml-guide">Step 1: Index a folder of notes/code. Step 2: Save any personal fact. Step 3: Search to verify Jarvis remembers it.</div>
+            <div class="ml-meta" id="rag-stats">Loading memory stats...</div>
+            <div class="ml-row">
+              <input type="text" id="input-rag-path" value="." placeholder="Folder or file path to teach Jarvis" />
+              <button class="hud-btn accent" id="btn-rag-index">1. INDEX PATH</button>
+            </div>
+            <div class="ml-row">
+              <input type="text" id="input-mem-fact" placeholder="Fact to remember (e.g. My project uses PyTorch)" />
+              <button class="hud-btn" id="btn-mem-save">2. REMEMBER</button>
+            </div>
+            <div class="ml-row">
+              <input type="text" id="input-mem-search" placeholder="Ask what Jarvis remembers..." />
+              <button class="hud-btn accent" id="btn-mem-search">3. SEARCH</button>
+            </div>
+            <pre class="ml-out" id="rag-output">Ready.</pre>
           </div>
-          <pre class="ml-out" id="voice-id-output">Record 2-3 short sentences so Jarvis responds exclusively to Priyanshu's voice.</pre>
         </div>
+      </div>
 
-        <div class="ml-card">
-          <div class="holo-sub">PYTORCH GESTURE MLP STUDIO (MPS/CPU -> JS 60FPS)</div>
-          <div class="ml-row">
-            <select id="select-gesture-label">
-              <option value="open_palm">open_palm</option>
-              <option value="fist">fist</option>
-              <option value="index_point">index_point</option>
-              <option value="peace">peace</option>
-              <option value="three_fingers">three_fingers</option>
-              <option value="four_fingers">four_fingers</option>
-              <option value="thumbs_up">thumbs_up</option>
-              <option value="thumbs_down">thumbs_down</option>
-              <option value="horns">horns</option>
-              <option value="shaka">shaka</option>
-              <option value="pinch_index">pinch_index</option>
-              <option value="pinch_middle">pinch_middle</option>
-            </select>
-            <button class="hud-btn" id="btn-record-sample">CAPTURE HAND</button>
-            <button class="hud-btn accent" id="btn-train-gesture">TRAIN PYTORCH</button>
+      <div class="ml-tab-pane" id="ml-voice">
+        <div class="ml-grid single">
+          <div class="ml-card">
+            <div class="holo-sub">Your Voice Only (Voice Lock)</div>
+            <div class="ml-guide">Record 2–3 short sentences in your normal voice. Once locked, Jarvis ignores everyone else's voice. (Saved only on your Mac.)</div>
+            <div class="ml-meta" id="voice-id-status">Checking voiceprint status...</div>
+            <div class="ml-row" style="flex-wrap:wrap;">
+              <button class="hud-btn accent" id="btn-voice-enroll">1. Record Sample (3.2s)</button>
+              <button class="hud-btn" id="btn-voice-test">2. Test My Voice</button>
+              <button class="hud-btn" id="btn-voice-toggle">LOCK: ON</button>
+              <button class="hud-btn warn" id="btn-voice-reset">Reset</button>
+            </div>
+            <pre class="ml-out" id="voice-id-output">Record 2–3 short sentences so Jarvis responds exclusively to your voice.</pre>
           </div>
-          <pre class="ml-out" id="gesture-ml-output">Loading model metrics...</pre>
+        </div>
+      </div>
 
-          <div class="holo-divider"></div>
-          <div class="holo-sub">AUTOMATED AI/ML EVALUATION HARNESS</div>
-          <div class="ml-row">
-            <button class="hud-btn accent" id="btn-run-evals">RUN EVAL SUITE</button>
+      <div class="ml-tab-pane" id="ml-gestures">
+        <div class="ml-grid">
+          <div class="ml-card">
+            <div class="holo-sub">Custom Hand Gestures</div>
+            <div class="ml-guide">Pick a hand sign → show it to the camera → capture a few samples → click Train.</div>
+            <div class="ml-row" style="flex-wrap:wrap;">
+              <select id="select-gesture-label">
+                <option value="open_palm">open_palm</option>
+                <option value="fist">fist</option>
+                <option value="index_point">index_point</option>
+                <option value="peace">peace</option>
+                <option value="three_fingers">three_fingers</option>
+                <option value="four_fingers">four_fingers</option>
+                <option value="thumbs_up">thumbs_up</option>
+                <option value="thumbs_down">thumbs_down</option>
+                <option value="horns">horns</option>
+                <option value="shaka">shaka</option>
+                <option value="pinch_index">pinch_index</option>
+                <option value="pinch_middle">pinch_middle</option>
+              </select>
+              <button class="hud-btn" id="btn-record-sample">1. Capture Hand</button>
+              <button class="hud-btn accent" id="btn-train-gesture">2. Train Model</button>
+            </div>
+            <pre class="ml-out" id="gesture-ml-output">Loading model metrics...</pre>
           </div>
-          <pre class="ml-out" id="evals-output">Click Run Eval Suite to test NLU, Stop/VAD, Hybrid RAG & GestureNet.</pre>
+
+          <div class="ml-card">
+            <div class="holo-sub">Full Health Check</div>
+            <div class="ml-guide">One click tests all Jarvis checks (voice, memory, security, gestures &amp; commands) in ~2 seconds.</div>
+            <div class="ml-row">
+              <button class="hud-btn accent" id="btn-run-evals">RUN HEALTH CHECK</button>
+            </div>
+            <pre class="ml-out" id="evals-output">Click Run Health Check to verify everything works cleanly.</pre>
+          </div>
         </div>
       </div>
     </div>
