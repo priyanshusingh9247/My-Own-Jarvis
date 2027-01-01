@@ -3,21 +3,30 @@ set -euo pipefail
 unset ELECTRON_RUN_AS_NODE
 export PATH="/opt/homebrew/bin:/usr/local/bin:$HOME/.local/bin:$PATH"
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
+ELECTRON_BIN="$ROOT_DIR/node_modules/.bin/electron"
+ELECTRON_APP="$ROOT_DIR/node_modules/electron/dist/Electron.app"
+
 cmd="${1:-open}"
 case "$cmd" in
   open|start|"")
-    open -a /Applications/Jarvis.app
+    if [ -d "/Applications/Jarvis.app" ]; then
+      open -a /Applications/Jarvis.app
+    else
+      open -a "$ELECTRON_APP" --args "$ROOT_DIR"
+    fi
     ;;
   holodesk)
-    open -a /Users/priyanshukumarsingh/Documents/Jarvis/node_modules/electron/dist/Electron.app --args /Users/priyanshukumarsingh/Documents/Jarvis --holodesk
+    open -a "$ELECTRON_APP" --args "$ROOT_DIR" --holodesk
     ;;
   close|quit|stop)
-    pkill -f "/Users/priyanshukumarsingh/Documents/Jarvis/node_modules/electron" 2>/dev/null || true
+    pkill -f "$ROOT_DIR/node_modules/electron" 2>/dev/null || true
     pkill -f "backend.main" 2>/dev/null || true
     echo "J.A.R.V.I.S. stopped."
     ;;
   status)
-    TOK_FILE="/Users/priyanshukumarsingh/Documents/Jarvis/data/.jarvis_session_token"
+    TOK_FILE="$ROOT_DIR/data/.jarvis_session_token"
     if [ -r "$TOK_FILE" ]; then
       TOK=$(tr -d '\r\n' < "$TOK_FILE")
       curl -fsS -H "X-Jarvis-Token: $TOK" http://127.0.0.1:8765/api/health 2>/dev/null && echo "" || echo '{"status":"stopped"}'
@@ -26,6 +35,6 @@ case "$cmd" in
     fi
     ;;
   *)
-    exec /Users/priyanshukumarsingh/Documents/Jarvis/node_modules/.bin/electron /Users/priyanshukumarsingh/Documents/Jarvis "$@"
+    exec "$ELECTRON_BIN" "$ROOT_DIR" "$@"
     ;;
 esac

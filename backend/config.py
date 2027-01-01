@@ -36,7 +36,7 @@ class JarvisSettings:
     voice_lock_enabled: bool = True
     voice_threshold: float = 0.48
     proactive_alerts: bool = True
-    speech_style: str = "natural"  # "natural" | "concise"
+    speech_style: str = "natural"  # "natural" | "concise" | "detailed"
     server_host: str = "127.0.0.1"
     server_port: int = 8765
     extra_voices: list[str] = field(default_factory=lambda: ["bm_george", "bm_lewis", "bf_emma", "Daniel"])

@@ -44,7 +44,7 @@
   - `bm_lewis` — Executive (Lewis)
   - `bf_emma` — F.R.I.D.A.Y. (Emma)
   - `Daniel` — macOS fallback voice
-- **Speech Styles**: `natural` and `concise` delivery modes.
+- **Speech Styles**: `natural`, `concise`, and `detailed` delivery modes.
 - **Mid-Answer Barge-In**: Interrupt J.A.R.V.I.S. naturally while it is speaking—smooth acoustic ducking and echo rejection stop playback and listen immediately.
 - **Wake Word, Clap Detection & Voice Lock**: Owner voiceprint verification (`Priyanshu` default profile, configurable threshold and toggle).
 
@@ -212,7 +212,7 @@ Settings persist locally in `jarvis_config.json` (gitignored, written atomically
 | `stt_model` | `small` | Faster-Whisper model size |
 | `stt_language` | `auto` | `"auto"` (EN + HI + Hinglish), `"hi"`, or `"en"` |
 | `tts_voice` | `bm_george` | `bm_george`, `bm_lewis`, `bf_emma`, or `Daniel` |
-| `speech_style` | `natural` | `"natural"` or `"concise"` |
+| `speech_style` | `natural` | `"natural"`, `"concise"`, or `"detailed"` |
 | `hud_theme` | `cyan` | `cyan`, `cyber`, `wildhouse`, `canyon`, `northfall`, `emerald` |
 | `voice_lock_enabled` | `true` | Require owner voiceprint verification |
 | `proactive_alerts` | `true` | Toggle ambient Companion notifications |
