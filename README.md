@@ -9,7 +9,7 @@
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
     <img src="https://img.shields.io/badge/macOS-Apple%20Silicon-111827?logo=apple" alt="macOS Apple Silicon" />
     <img src="https://img.shields.io/badge/Python-3.11%20%7C%203.12-3776AB?logo=python&logoColor=white" alt="Python 3.11-3.12" />
-    <img src="https://img.shields.io/badge/Electron-35-47848F?logo=electron&logoColor=white" alt="Electron 35" />
+    <img src="https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white" alt="Electron 45" />
     <img src="https://img.shields.io/badge/LLM-Ollama%20%28qwen2.5%3A3b%29-000000" alt="Ollama" />
     <img src="https://img.shields.io/badge/Sandbox-Docker%20Hardened-2496ED?logo=docker&logoColor=white" alt="Docker Sandbox" />
   </p>
@@ -113,7 +113,7 @@ flowchart LR
 
 | Layer | Technologies |
 | --- | --- |
-| **Desktop Shell & UI** | Electron 35, HTML5/CSS3, Three.js (`^0.172.0`), MediaPipe Tasks Vision (`^0.10.18`) |
+| **Desktop Shell & UI** | Electron 45, HTML5/CSS3, Three.js (`^0.172.0`), MediaPipe Tasks Vision (`^0.10.18`) |
 | **Backend API** | Python 3.11–3.12, FastAPI, Uvicorn, HTTPX, WebSockets, SQLite |
 | **AI / Speech** | Ollama (`qwen2.5:3b`), Faster-Whisper (`small`, MPS/CPU), Kokoro TTS (`>=0.9`), PyTorch |
 | **macOS Native** | Swift helpers (`Vision` OCR & `EventKit` PIM), AppleScript, CoreAudio, Accessibility APIs |
