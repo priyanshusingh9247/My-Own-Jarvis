@@ -5,11 +5,15 @@ from __future__ import annotations
 import ctypes
 import re
 import subprocess
+import sys
 import time
 from typing import Any
 
 from backend.security import escape_applescript_str
 from backend.telemetry import _active_app, get_target_external_app, is_self_app
+
+_IS_MAC = sys.platform == "darwin"
+_IS_WIN = sys.platform == "win32"
 
 
 class _CGPoint(ctypes.Structure):
@@ -24,51 +28,55 @@ class _CGRect(ctypes.Structure):
     _fields_ = [("origin", _CGPoint), ("size", _CGSize)]
 
 
-_cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
-_ax = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
-_cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
+_cg: Any = None
+_ax: Any = None
+_cf: Any = None
+if _IS_MAC:
+    _cg = ctypes.CDLL("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
+    _ax = ctypes.CDLL("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices")
+    _cf = ctypes.CDLL("/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation")
 
-_cg.CGMainDisplayID.restype = ctypes.c_uint32
-_cg.CGDisplayBounds.argtypes = [ctypes.c_uint32]
-_cg.CGDisplayBounds.restype = _CGRect
+    _cg.CGMainDisplayID.restype = ctypes.c_uint32
+    _cg.CGDisplayBounds.argtypes = [ctypes.c_uint32]
+    _cg.CGDisplayBounds.restype = _CGRect
 
-_cg.CGEventCreateMouseEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint32, _CGPoint, ctypes.c_uint32]
-_cg.CGEventCreateMouseEvent.restype = ctypes.c_void_p
-_cg.CGEventCreateScrollWheelEvent.argtypes = [
-    ctypes.c_void_p,
-    ctypes.c_uint32,
-    ctypes.c_uint32,
-    ctypes.c_int32,
-    ctypes.c_int32,
-]
-_cg.CGEventCreateScrollWheelEvent.restype = ctypes.c_void_p
-_cg.CGEventCreateKeyboardEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint16, ctypes.c_bool]
-_cg.CGEventCreateKeyboardEvent.restype = ctypes.c_void_p
-_cg.CGEventKeyboardSetUnicodeString.argtypes = [
-    ctypes.c_void_p,
-    ctypes.c_ulong,
-    ctypes.POINTER(ctypes.c_uint16),
-]
-_cg.CGEventKeyboardSetUnicodeString.restype = None
-_cg.CGEventSetFlags.argtypes = [ctypes.c_void_p, ctypes.c_uint64]
-_cg.CGEventSetIntegerValueField.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int64]
-_cg.CGEventPost.argtypes = [ctypes.c_uint32, ctypes.c_void_p]
-_cg.CFRelease.argtypes = [ctypes.c_void_p]
-_cg.CGPreflightScreenCaptureAccess.restype = ctypes.c_bool
+    _cg.CGEventCreateMouseEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint32, _CGPoint, ctypes.c_uint32]
+    _cg.CGEventCreateMouseEvent.restype = ctypes.c_void_p
+    _cg.CGEventCreateScrollWheelEvent.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_uint32,
+        ctypes.c_uint32,
+        ctypes.c_int32,
+        ctypes.c_int32,
+    ]
+    _cg.CGEventCreateScrollWheelEvent.restype = ctypes.c_void_p
+    _cg.CGEventCreateKeyboardEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint16, ctypes.c_bool]
+    _cg.CGEventCreateKeyboardEvent.restype = ctypes.c_void_p
+    _cg.CGEventKeyboardSetUnicodeString.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_ulong,
+        ctypes.POINTER(ctypes.c_uint16),
+    ]
+    _cg.CGEventKeyboardSetUnicodeString.restype = None
+    _cg.CGEventSetFlags.argtypes = [ctypes.c_void_p, ctypes.c_uint64]
+    _cg.CGEventSetIntegerValueField.argtypes = [ctypes.c_void_p, ctypes.c_uint32, ctypes.c_int64]
+    _cg.CGEventPost.argtypes = [ctypes.c_uint32, ctypes.c_void_p]
+    _cg.CFRelease.argtypes = [ctypes.c_void_p]
+    _cg.CGPreflightScreenCaptureAccess.restype = ctypes.c_bool
 
-_ax.AXIsProcessTrusted.restype = ctypes.c_bool
-_ax.AXIsProcessTrustedWithOptions.argtypes = [ctypes.c_void_p]
-_ax.AXIsProcessTrustedWithOptions.restype = ctypes.c_bool
+    _ax.AXIsProcessTrusted.restype = ctypes.c_bool
+    _ax.AXIsProcessTrustedWithOptions.argtypes = [ctypes.c_void_p]
+    _ax.AXIsProcessTrustedWithOptions.restype = ctypes.c_bool
 
-_cf.CFDictionaryCreate.argtypes = [
-    ctypes.c_void_p,
-    ctypes.POINTER(ctypes.c_void_p),
-    ctypes.POINTER(ctypes.c_void_p),
-    ctypes.c_long,
-    ctypes.c_void_p,
-    ctypes.c_void_p,
-]
-_cf.CFDictionaryCreate.restype = ctypes.c_void_p
+    _cf.CFDictionaryCreate.argtypes = [
+        ctypes.c_void_p,
+        ctypes.POINTER(ctypes.c_void_p),
+        ctypes.POINTER(ctypes.c_void_p),
+        ctypes.c_long,
+        ctypes.c_void_p,
+        ctypes.c_void_p,
+    ]
+    _cf.CFDictionaryCreate.restype = ctypes.c_void_p
 
 kCGHIDEventTap = 0
 kCGEventLeftMouseDown = 1
@@ -497,3 +505,9 @@ class MacInputController:
             subprocess.run(["osascript", "-e", script], timeout=3, check=False)
             return {"ok": True, "action": act}
         return {"ok": False, "error": f"Unknown OS action: {action}"}
+
+
+if _IS_WIN:
+    from backend.platform_win import WinInputController
+
+    MacInputController = WinInputController  # type: ignore[misc,assignment]

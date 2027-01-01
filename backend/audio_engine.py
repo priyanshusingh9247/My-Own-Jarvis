@@ -6,6 +6,7 @@ import asyncio
 import queue
 import re
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -270,6 +271,7 @@ class AudioEngine:
         self._watchdog_recoveries = 0
         self._capture_q: queue.Queue[np.ndarray] | None = None
         self._mic_paused = not settings.mic_enabled
+        self._whisper_loading = False
         self._hud_mode = "main"
 
         self._whisper_model = None
@@ -330,10 +332,43 @@ class AudioEngine:
             self._drain_input_queues()
             if enabled:
                 self._open_stream()
+                if self._whisper_model is None and not self._whisper_loading and not self._stop_event.is_set():
+                    threading.Thread(target=self._lazy_load_whisper, name="jarvis-lazy-whisper", daemon=True).start()
             else:
                 self._close_stream()
                 self._emit({"type": "listening", "active": False})
                 self._emit({"type": "audio_level", "level": 0.0, "source": "mic"})
+
+    def _lazy_load_whisper(self) -> None:
+        if self._whisper_loading or self._whisper_model is not None or self._stop_event.is_set():
+            return
+        self._whisper_loading = True
+        try:
+            from faster_whisper import WhisperModel
+
+            accel = "mps" if sys.platform == "darwin" else "cpu"
+            if sys.platform == "win32":
+                try:
+                    import torch as _t
+
+                    if _t.cuda.is_available():
+                        accel = "cuda"
+                except Exception:
+                    pass
+            try:
+                if accel == "cpu":
+                    raise RuntimeError("No GPU accelerator")
+                wm = WhisperModel(self.settings.stt_model, device=accel, compute_type="float16")
+                self._whisper_model = wm
+                self._emit({"type": "status", "stt": f"{self.settings.stt_model} {accel.upper()}"})
+            except Exception:
+                wm = WhisperModel(self.settings.stt_model, device="cpu", compute_type="int8", cpu_threads=2, num_workers=1)
+                self._whisper_model = wm
+                self._emit({"type": "status", "stt": f"{self.settings.stt_model} CPU"})
+        except Exception as exc:
+            self._emit({"type": "status", "stt": "error", "detail": str(exc)})
+        finally:
+            self._whisper_loading = False
 
     def health_info(self) -> dict[str, Any]:
         with self._stream_lock:
@@ -444,13 +479,27 @@ class AudioEngine:
             pass
 
         def _load_whisper() -> None:
+            if self.settings.performance_mode == "eco" and self._mic_paused:
+                self._emit({"type": "status", "stt": f"{self.settings.stt_model} LAZY (ECO)"})
+                return
             try:
                 from faster_whisper import WhisperModel
 
                 backend_tag = "CPU"
+                accel_device = "mps" if sys.platform == "darwin" else "cuda"
+                if sys.platform == "win32":
+                    try:
+                        import torch as _t
+
+                        if not _t.cuda.is_available():
+                            accel_device = "cpu"
+                    except Exception:
+                        accel_device = "cpu"
                 try:
-                    # Apple Silicon Metal (MPS) gives ~5-7x faster STT than CPU int8
-                    wm = WhisperModel(self.settings.stt_model, device="mps", compute_type="float16")
+                    if accel_device == "cpu":
+                        raise RuntimeError("No GPU accelerator")
+                    # Apple Silicon Metal (MPS) or NVIDIA CUDA for fast STT
+                    wm = WhisperModel(self.settings.stt_model, device=accel_device, compute_type="float16")
                     list(
                         wm.transcribe(
                             np.zeros(SAMPLE_RATE // 2, dtype=np.float32),
@@ -460,7 +509,7 @@ class AudioEngine:
                         )[0]
                     )
                     self._whisper_model = wm
-                    backend_tag = "MPS"
+                    backend_tag = accel_device.upper()
                 except Exception:
                     wm = WhisperModel(
                         self.settings.stt_model,
@@ -1086,6 +1135,13 @@ class AudioEngine:
             sd.wait()
 
     def _speak_macos_say(self, text: str, gen: int) -> None:
+        if sys.platform == "win32":
+            from backend.platform_win import speak_windows_sapi
+
+            if not self._should_abort_speech(gen):
+                rate = int(round((float(self.settings.tts_speed) - 1.0) * 6.0))
+                speak_windows_sapi(text, rate=rate)
+            return
         voice = self.settings.macos_fallback_voice
         with tempfile.NamedTemporaryFile(suffix=".aiff", delete=False) as f:
             tmp_path = f.name

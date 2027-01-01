@@ -7,6 +7,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [Unreleased]
 
 ### Added
+- **Cross-Platform macOS + Windows Support** (`backend/platform_win.py`, `bin/jarvis.bat`): Native Win32 `SendInput`/`user32` cursor, click, scroll, typing, hotkeys, and window discovery; PowerShell clipboard, Windows SAPI TTS, and screen capture; Windows Electron `.venv\Scripts\python.exe` & tray support; and a live `windows-latest` CI job.
+- **Low-RAM Eco Mode** (`JARVIS_PROFILE=eco` / `performance_mode: "eco"`): Uses `qwen2.5:1.5b`, Whisper `base` (lazy-loaded on mic enable), native OS TTS (`macos_say` / `windows_sapi`), skips eager boot warm-up, and sets Ollama `keep_alive` to `2m`.
+- Simplified **Life Hub** (4 clean tabs) and **ML Lab** (3 numbered step tabs) with plain-English guides and direct `VOICE ID` tab jump.
 - Comprehensive `README.md`, `LICENSE` (MIT), `CONTRIBUTING.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, `.editorconfig`, and `.env.example`.
 - GitHub Actions CI workflow (`.github/workflows/ci.yml`), Dependabot config (`.github/dependabot.yml`), structured issue forms, and pull request template.
 

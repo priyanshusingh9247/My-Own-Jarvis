@@ -14,6 +14,7 @@ os.environ.setdefault("VECLIB_MAXIMUM_THREADS", "2")
 import asyncio
 import math
 import re
+import sys
 import traceback
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -286,6 +287,8 @@ async def lifespan(_app: FastAPI):
     asyncio.create_task(_seed_owner_memory())
     # Warm up local embedder / gesture neural weights + pin fast Ollama model without delaying boot
     async def _warm_ollama_model() -> None:
+        if _settings.performance_mode == "eco":
+            return
         try:
             import httpx
 
@@ -293,7 +296,7 @@ async def lifespan(_app: FastAPI):
             async with httpx.AsyncClient(timeout=20.0) as client:
                 await client.post(
                     f"{_settings.ollama_host}/api/chat",
-                    json={"model": model_tag, "messages": [], "keep_alive": "15m", "options": {"num_ctx": 2048}},
+                    json={"model": model_tag, "messages": [], "keep_alive": _settings.ollama_keep_alive(), "options": {"num_ctx": 2048}},
                 )
         except Exception:
             pass
@@ -558,6 +561,8 @@ async def health(request: Request) -> JSONResponse:
     return JSONResponse(
         {
             "status": "ok",
+            "platform": sys.platform,
+            "performance_mode": _settings.performance_mode,
             "mode": _current_mode,
             "model": await _agent.resolve_model() if _agent else _settings.ollama_model,
             "mic_enabled": _audio.is_mic_enabled() if _audio else False,

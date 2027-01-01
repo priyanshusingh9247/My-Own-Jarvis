@@ -15,6 +15,7 @@ import os
 from pathlib import Path
 import re
 import subprocess
+import sys
 import tempfile
 import time
 from typing import Any, Awaitable, Callable
@@ -341,12 +342,23 @@ class ProductivityEngine:
         return None
 
     def read_clipboard(self) -> str:
+        if sys.platform == "win32":
+            from backend.platform_win import read_clipboard as win_read_clip
+
+            return win_read_clip()
         try:
             return subprocess.check_output(["pbpaste"], text=True, timeout=1.0, stderr=subprocess.DEVNULL).strip()
         except Exception:
             return ""
 
     def write_clipboard(self, text: str) -> bool:
+        if sys.platform == "win32":
+            from backend.platform_win import write_clipboard as win_write_clip
+
+            if win_write_clip(text):
+                self.sample_clipboard()
+                return True
+            return False
         try:
             proc = subprocess.run(["pbcopy"], input=text, text=True, timeout=2.0)
             if proc.returncode == 0:
@@ -357,6 +369,8 @@ class ProductivityEngine:
         return False
 
     def create_reminder(self, title: str, due_minutes: int | None = None, notes: str = "") -> dict[str, Any]:
+        if sys.platform != "darwin":
+            return {"ok": False, "error": "Apple Reminders is macOS-only — use Life Hub Tasks instead."}
         clean_title = (title or "").strip()[:180]
         if not clean_title:
             return {"ok": False, "error": "Reminder title is required"}
@@ -380,6 +394,8 @@ class ProductivityEngine:
             return {"ok": False, "error": str(exc)}
 
     def create_calendar_event(self, title: str, start_minutes_from_now: int = 60, duration_minutes: int = 60, location: str = "") -> dict[str, Any]:
+        if sys.platform != "darwin":
+            return {"ok": False, "error": "Apple Calendar is macOS-only — use Life Hub Tasks instead."}
         clean_title = (title or "").strip()[:180]
         if not clean_title:
             return {"ok": False, "error": "Event title is required"}
@@ -402,6 +418,8 @@ class ProductivityEngine:
             return {"ok": False, "error": str(exc)}
 
     def create_note(self, title: str, body: str) -> dict[str, Any]:
+        if sys.platform != "darwin":
+            return {"ok": False, "error": "Apple Notes is macOS-only — use Life Hub Journal instead."}
         clean_title = (title or "Jarvis Note").strip()[:140]
         clean_body = (body or "").strip()[:4000]
         if not clean_body:

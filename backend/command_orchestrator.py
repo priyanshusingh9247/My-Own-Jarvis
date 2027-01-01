@@ -6,6 +6,7 @@ import asyncio
 import html as _html
 import re
 import subprocess
+import sys
 import time
 from typing import Any
 import urllib.parse
@@ -183,6 +184,10 @@ def open_url_in_browser_sync(url: str, browser: str = "Google Chrome", fullscree
     if not ok_u:
         return {"ok": False, "error": clean_u_or_err}
     b_name = browser if _SAFE_APP_RE.fullmatch(browser or "") else "Google Chrome"
+    if sys.platform == "win32":
+        from backend.platform_win import open_url_in_browser
+
+        return open_url_in_browser(clean_u_or_err, browser=b_name, fullscreen=fullscreen)
     try:
         proc = subprocess.run(["open", "-a", b_name, clean_u_or_err], capture_output=True, text=True, timeout=6)
         if proc.returncode != 0:

@@ -7,7 +7,7 @@
   <p>
     <a href="https://github.com/priyanshusingh9247/My-Own-Jarvis/actions/workflows/ci.yml"><img src="https://github.com/priyanshusingh9247/My-Own-Jarvis/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-blue.svg" alt="License: MIT" /></a>
-    <img src="https://img.shields.io/badge/macOS-Apple%20Silicon-111827?logo=apple" alt="macOS Apple Silicon" />
+    <img src="https://img.shields.io/badge/Platform-macOS%20%7C%20Windows-111827" alt="macOS and Windows" />
     <img src="https://img.shields.io/badge/Python-3.11%20%7C%203.12-3776AB?logo=python&logoColor=white" alt="Python 3.11-3.12" />
     <img src="https://img.shields.io/badge/Electron-45-47848F?logo=electron&logoColor=white" alt="Electron 45" />
     <img src="https://img.shields.io/badge/LLM-Ollama%20%28qwen2.5%3A3b%29-000000" alt="Ollama" />
@@ -124,12 +124,23 @@ flowchart LR
 ## Quick Start
 
 ### Prerequisites
-- **macOS** (Apple Silicon recommended for Metal/MPS speed)
+- **macOS** (Apple Silicon recommended for Metal/MPS speed) **or Windows 10/11** (`x64` / `arm64`, optional NVIDIA CUDA)
 - **Python 3.11 or 3.12** and **[uv](https://docs.astral.sh/uv/)** (or standard `venv`/`pip`)
 - **Node.js 20+** and `npm`
 - **[Ollama](https://ollama.com/)** installed locally
 - *(Optional)* **Docker** / Colima / Docker Desktop for isolated code execution
-- *(Optional)* **Xcode Command Line Tools** (`swiftc`) if you want to recompile `bin/mac_ocr` or `bin/mac_pim`
+- *(Optional, macOS)* **Xcode Command Line Tools** (`swiftc`) if you want to recompile `bin/mac_ocr` or `bin/mac_pim`
+
+### Platform Support Matrix
+
+| Capability | macOS | Windows |
+| --- | --- | --- |
+| HUD, 6 Themes, 3D Holodesk, Gestures, Sigils, Earth, Tabbed Life Hub & ML Lab | Full | Full |
+| Local LLM (Ollama), Voice (Whisper + Kokoro), RAG Memory, Life OS, Docker Sandbox | Full (MPS) | Full (CUDA / CPU) |
+| Cursor, Click, Scroll, Keyboard, Typing & Active Window List | Native CoreGraphics / AX | Native Win32 `SendInput` / `user32` |
+| Clipboard & Native Fallback TTS | `pbpaste`/`pbcopy` + `say` | PowerShell Clipboard + Windows SAPI |
+| Browser Launch & YouTube Fullscreen | AppleScript + Chrome | Chrome/Edge `--start-fullscreen` / `F11` |
+| Screen Capture / Vision OCR / Apple PIM | `screencapture` + Swift `mac_ocr` + `mac_pim` | Screen capture via `mss`/Pillow/`System.Drawing` *(Apple PIM gracefully disabled — use Life Hub Tasks/Journal)* |
 
 ### Installation
 
@@ -145,7 +156,7 @@ uv sync
 #    (postinstall automatically copies vendor assets to app/renderer/vendor)
 npm install
 
-# 4. Pull the default local LLM in Ollama
+# 4. Pull the default local LLM in Ollama (or qwen2.5:1.5b for Low-RAM Eco mode)
 ollama pull qwen2.5:3b
 
 # 5. (Optional) Copy environment example if overriding defaults
@@ -153,6 +164,20 @@ cp .env.example .env
 
 # 6. (Optional) Build the hardened Docker code-execution sandbox
 docker compose build jarvis-sandbox
+```
+
+### Low-RAM Eco Mode (Great for 8 GB Laptops)
+Set `JARVIS_PROFILE=eco` (or `"performance_mode": "eco"` in `jarvis_config.json`) to cut RAM significantly:
+- Uses **`qwen2.5:1.5b`** instead of `qwen2.5:3b` and unloads after **`2m`** idle (skips eager boot warm-up).
+- Uses Whisper **`base`** and lazy-loads it only when the mic turns ON.
+- Uses native OS TTS (`macos_say` on macOS / `windows_sapi` on Windows) instead of preloading PyTorch Kokoro-82M.
+
+```bash
+# macOS Eco launch
+JARVIS_PROFILE=eco ./bin/jarvis open
+
+# Windows Eco launch
+bin\jarvis.bat eco
 ```
 
 ### First-Run macOS Permissions
@@ -167,13 +192,21 @@ When launching for the first time, grant these macOS Privacy & Security permissi
 
 ## Usage & Hotkeys
 
-### CLI Launcher (`bin/jarvis`)
+### CLI Launcher (`bin/jarvis` on macOS, `bin/jarvis.bat` on Windows)
 
 ```bash
+# macOS
 ./bin/jarvis open      # Launch J.A.R.V.I.S. (default)
 ./bin/jarvis holodesk  # Launch directly into Holodesk mode
 ./bin/jarvis status    # Query authenticated local /api/health
 ./bin/jarvis close     # Stop running Electron & backend processes
+
+# Windows
+bin\jarvis.bat open      # Launch J.A.R.V.I.S.
+bin\jarvis.bat eco       # Launch in Low-RAM Eco mode
+bin\jarvis.bat holodesk  # Launch directly into Holodesk mode
+bin\jarvis.bat status    # Query authenticated local /api/health
+bin\jarvis.bat close     # Stop Electron
 ```
 
 ### Global Shortcuts

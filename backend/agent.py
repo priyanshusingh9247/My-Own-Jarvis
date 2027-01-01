@@ -2066,7 +2066,7 @@ class JarvisAgent:
                     "model": model,
                     "messages": messages,
                     "stream": False,
-                    "keep_alive": "15m",
+                    "keep_alive": self.settings.ollama_keep_alive(),
                     "options": {"temperature": 0.2, "num_predict": n_pred, "num_ctx": 2048},
                 }
                 if use_tools:
@@ -2159,7 +2159,7 @@ class JarvisAgent:
                         "model": model,
                         "messages": messages,
                         "stream": True,
-                        "keep_alive": "15m",
+                        "keep_alive": self.settings.ollama_keep_alive(),
                         "options": {"temperature": 0.2, "num_predict": n_pred, "num_ctx": 2048},
                     }
                     if use_tools:

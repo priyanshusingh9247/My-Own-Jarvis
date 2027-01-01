@@ -169,7 +169,13 @@ function fetchHealth() {
 
 async function ensureOllamaRunning() {
   if (await httpGetOk(OLLAMA_URL, 1000)) return;
-  const ollamaBins = ['/opt/homebrew/bin/ollama', '/usr/local/bin/ollama', 'ollama'];
+  const ollamaBins = process.platform === 'win32'
+    ? [
+        path.join(process.env.LOCALAPPDATA || '', 'Programs', 'Ollama', 'ollama.exe'),
+        'ollama.exe',
+        'ollama',
+      ]
+    : ['/opt/homebrew/bin/ollama', '/usr/local/bin/ollama', 'ollama'];
   for (const bin of ollamaBins) {
     try {
       ollamaProc = spawn(bin, ['serve'], { stdio: 'ignore', detached: false });
@@ -192,12 +198,18 @@ async function startBackend() {
   }
 
   initApiTokenForSpawn();
-  const pyPath = path.join(ROOT_DIR, '.venv', 'bin', 'python');
+  const isWin = process.platform === 'win32';
+  const pyPath = isWin
+    ? path.join(ROOT_DIR, '.venv', 'Scripts', 'python.exe')
+    : path.join(ROOT_DIR, '.venv', 'bin', 'python');
+  const spawnPath = isWin
+    ? (process.env.PATH || '')
+    : `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH || ''}`;
   backendProc = spawn(pyPath, ['-m', 'backend.main'], {
     cwd: ROOT_DIR,
     env: {
       ...process.env,
-      PATH: `/opt/homebrew/bin:/usr/local/bin:${process.env.PATH || ''}`,
+      PATH: spawnPath,
       PYTHONUNBUFFERED: '1',
       JARVIS_API_TOKEN: apiToken,
     },
@@ -853,12 +865,13 @@ function refreshTrayMenu() {
 }
 
 function createTray() {
-  const iconPath = path.join(ASSETS_DIR, 'trayTemplate.png');
+  const isMac = process.platform === 'darwin';
+  const iconPath = path.join(ASSETS_DIR, isMac ? 'trayTemplate.png' : 'jarvis.png');
   const icon = nativeImage.createFromPath(iconPath);
-  icon.setTemplateImage(true);
+  if (isMac) icon.setTemplateImage(true);
 
   tray = new Tray(icon);
-  tray.setTitle(' JARVIS');
+  if (isMac) tray.setTitle(' JARVIS');
   tray.setToolTip('J.A.R.V.I.S. AI & Holodesk — Click for Menu');
   refreshTrayMenu();
 

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import sys
 import tempfile
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -20,10 +21,11 @@ class JarvisSettings:
     ollama_model: str = "qwen2.5:3b"
     stt_model: str = "small"
     stt_language: str = "auto"  # "auto" (EN+HI+Hinglish), "hi", "en"
-    tts_backend: str = "kokoro"  # "kokoro" or "macos_say"
+    tts_backend: str = "kokoro" if sys.platform != "win32" else "windows_sapi"  # "kokoro" | "macos_say" | "windows_sapi"
     tts_voice: str = "bm_george"
     tts_speed: float = 1.05
     macos_fallback_voice: str = "Daniel"
+    performance_mode: str = "balanced"  # "balanced" | "eco" (low-RAM mode for 8 GB laptops)
     clap_enabled: bool = True
     wake_word_enabled: bool = True
     mic_enabled: bool = True
@@ -41,6 +43,21 @@ class JarvisSettings:
     server_port: int = 8765
     extra_voices: list[str] = field(default_factory=lambda: ["bm_george", "bm_lewis", "bf_emma", "Daniel"])
 
+    def ollama_keep_alive(self) -> str:
+        return "2m" if self.performance_mode == "eco" else "15m"
+
+
+def apply_eco_defaults(settings: JarvisSettings) -> JarvisSettings:
+    """Tune model defaults down for 8 GB laptops when eco/low-RAM profile is active."""
+    if settings.performance_mode == "eco":
+        if settings.ollama_model == "qwen2.5:3b":
+            settings.ollama_model = "qwen2.5:1.5b"
+        if settings.stt_model == "small":
+            settings.stt_model = "base"
+        if settings.tts_backend == "kokoro":
+            settings.tts_backend = "windows_sapi" if sys.platform == "win32" else "macos_say"
+    return settings
+
 
 def load_settings() -> JarvisSettings:
     defaults = JarvisSettings()
@@ -55,6 +72,14 @@ def load_settings() -> JarvisSettings:
     env_host = os.environ.get("OLLAMA_HOST")
     if env_host:
         defaults.ollama_host = env_host
+    env_profile = os.environ.get("JARVIS_PROFILE", "").strip().lower()
+    if env_profile in ("eco", "low_ram", "lite"):
+        defaults.performance_mode = "eco"
+    elif env_profile == "balanced":
+        defaults.performance_mode = "balanced"
+    if defaults.performance_mode not in ("balanced", "eco"):
+        defaults.performance_mode = "balanced"
+    apply_eco_defaults(defaults)
     if defaults.hud_theme not in {"cyan", "cyber", "wildhouse", "canyon", "northfall", "emerald"}:
         defaults.hud_theme = "cyan"
     return defaults

@@ -19,6 +19,7 @@ import ctypes.util
 import json
 import re
 import subprocess
+import sys
 import time
 from dataclasses import dataclass
 from typing import Any
@@ -72,6 +73,8 @@ class _AXBindings:
         if self._loaded:
             return bool(self.cg and self.cf and self.ax)
         self._loaded = True
+        if sys.platform != "darwin":
+            return False
         try:
             self.cg = ctypes.CDLL(ctypes.util.find_library("CoreGraphics"))
             self.cf = ctypes.CDLL(ctypes.util.find_library("CoreFoundation"))
@@ -818,6 +821,15 @@ class AllAppsContextEngine:
         cached = self._get_cached("windows", ttl=4.0)
         if cached is not None:
             return cached
+
+        if sys.platform == "win32":
+            from backend.platform_win import get_foreground_app, list_visible_apps
+
+            win_apps = list_visible_apps()
+            front_ext = get_foreground_app()
+            res = {"running_apps": win_apps, "front_external_app": front_ext}
+            self._set_cached("windows", res)
+            return res
 
         apps: list[dict[str, Any]] = []
         try:

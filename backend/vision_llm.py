@@ -507,6 +507,13 @@ class VisionAssistant:
 
     def capture_window_file(self, out_path: Path, window_id: int = 0) -> tuple[bool, str]:
         """Capture target window (or main display) into out_path and return OCR text."""
+        if sys.platform == "win32":
+            from backend.platform_win import capture_screen_to_file
+
+            ok, info = capture_screen_to_file(out_path)
+            if not ok:
+                return (False, info)
+            return (True, "")
         try:
             out_path.parent.mkdir(parents=True, exist_ok=True)
             cmd = ["screencapture", "-x"]

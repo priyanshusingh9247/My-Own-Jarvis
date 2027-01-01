@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import platform
 import subprocess
+import sys
 import time
 from typing import Any
 
@@ -29,6 +31,16 @@ def _active_app(max_age: float = 0.0) -> str:
     now = time.monotonic()
     if max_age > 0.0 and (now - _LAST_APP_CACHE["ts"]) < max_age:
         return str(_LAST_APP_CACHE["name"])
+    if sys.platform == "win32":
+        from backend.platform_win import get_foreground_app
+
+        out = get_foreground_app()
+        if out and not is_self_app(out):
+            _LAST_EXTERNAL_APP = out
+        val = out or "Jarvis"
+        _LAST_APP_CACHE["ts"] = now
+        _LAST_APP_CACHE["name"] = val
+        return val
     try:
         out = subprocess.check_output(
             [
@@ -62,6 +74,9 @@ def _cpu_brand() -> str:
     global _CPU_BRAND_CACHE
     if _CPU_BRAND_CACHE is not None:
         return _CPU_BRAND_CACHE
+    if sys.platform == "win32":
+        _CPU_BRAND_CACHE = platform.processor() or f"Windows ({platform.machine()})"
+        return _CPU_BRAND_CACHE
     try:
         out = subprocess.check_output(
             ["sysctl", "-n", "machdep.cpu.brand_string"],
@@ -73,14 +88,15 @@ def _cpu_brand() -> str:
             return out
     except Exception:
         pass
-    _CPU_BRAND_CACHE = f"Apple Silicon ({platform.machine()})"
+    _CPU_BRAND_CACHE = f"Apple Silicon ({platform.machine()})" if sys.platform == "darwin" else (platform.processor() or platform.machine())
     return _CPU_BRAND_CACHE
 
 
 def collect_telemetry() -> dict[str, Any]:
-    """Collect lightweight live macOS metrics."""
+    """Collect lightweight live system metrics (macOS & Windows)."""
     vm = psutil.virtual_memory()
-    disk = psutil.disk_usage("/")
+    disk_root = (os.environ.get("SystemDrive", "C:") + "\\") if sys.platform == "win32" else "/"
+    disk = psutil.disk_usage(disk_root)
     cpu_pct = psutil.cpu_percent(interval=None)
     per_core = psutil.cpu_percent(interval=None, percpu=True)
 
