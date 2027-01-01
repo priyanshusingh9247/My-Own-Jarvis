@@ -19,6 +19,7 @@ jarvis_config.json
 .jarvis_session_token
 .env
 .env.*
+!.env.example
 *.db
 *.db-journal
 *.db-wal

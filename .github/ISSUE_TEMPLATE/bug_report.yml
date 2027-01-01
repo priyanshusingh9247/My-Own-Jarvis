@@ -1,0 +1,53 @@
+name: Bug Report
+description: Report a crash, glitch, voice issue, or unexpected behavior in J.A.R.V.I.S.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please make sure you do **not** paste API keys, session tokens, private captures, or personal database contents.
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Clear summary of the issue.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to Reproduce
+      placeholder: |
+        1. Launch J.A.R.V.I.S. with `./bin/jarvis open`
+        2. Run command / trigger gesture '...'
+        3. Observe error
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Affected Area
+      options:
+        - Main HUD / Theme
+        - Holodesk / Gestures / Sigils
+        - Voice (Whisper STT / Kokoro TTS / Barge-In)
+        - Command Orchestrator / Vision OCR Clicker
+        - Earth Command Center
+        - Life OS / Companion / Productivity
+        - Docker Sandbox
+        - Security / Auth / Permissions
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: Environment
+      placeholder: "e.g., macOS 15 Apple Silicon, Python 3.11, qwen2.5:3b, Electron 35"
+    validations:
+      required: false
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant Logs (sanitized)
+      render: shell

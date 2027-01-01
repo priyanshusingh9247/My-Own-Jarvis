@@ -1,0 +1,116 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend-check:
+    name: Backend Syntax, Privacy & Security Units
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python 3.11
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Check Python syntax
+        run: python -m compileall -q backend
+
+      - name: Verify no private runtime files are tracked
+        run: |
+          if git ls-files | grep -iE "(^|/)(jarvis_config\.json|\.jarvis_session_token|\.env(\..+)?)$|^data/|\.(db|sqlite|log|npz|pem|key|p12|aiff)$|(^|/)timers\.json$" | grep -vE "\.env\.example$"; then
+            echo "::error::Private runtime or secret file detected in git index!"
+            exit 1
+          fi
+          echo "Tracked file privacy check passed."
+
+      - name: Run pure-stdlib security & sigil sanity checks
+        run: |
+          python - <<'PY'
+          import math
+          from backend.security import (
+              validate_external_url,
+              validate_mailto_fields,
+              validate_public_fetch_url,
+          )
+          from backend.sigil_engine import classify_sigil
+
+          assert validate_external_url("https://example.com")[0] is True
+          assert validate_external_url("javascript:alert(1)")[0] is False
+          assert validate_mailto_fields("a@b.com\r\nBcc: evil@x.com", "hi", "body")[0] is False
+          assert validate_public_fetch_url("http://127.0.0.1:8765/api/health")[0] is False
+          assert validate_public_fetch_url("http://169.254.169.254/latest/meta-data/")[0] is False
+
+          circle = [
+              {"x": 300 + math.cos(2 * math.pi * i / 32) * 110, "y": 240 + math.sin(2 * math.pi * i / 32) * 110}
+              for i in range(33)
+          ]
+          res = classify_sigil(circle)
+          assert res["ok"] and res["label"] == "circle", res
+          print("Backend security & sigil sanity checks passed.")
+          PY
+
+  frontend-check:
+    name: Frontend & Electron Syntax
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Validate package.json & Electron scripts
+        run: |
+          node -e "JSON.parse(require('fs').readFileSync('package.json', 'utf8'))"
+          node --check app/main.js
+          node --check app/preload.js
+          node --check app/setup-assets.js
+
+      - name: Check renderer JS syntax
+        run: |
+          for f in app/renderer/*.js; do
+            node --check "$f"
+          done
+          echo "All renderer scripts passed syntax check."
+
+  docker-sandbox-check:
+    name: Hardened Docker Sandbox Build & Probe
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build sandbox image
+        run: docker build --file docker/sandbox.Dockerfile -t jarvis-sandbox:ci .
+
+      - name: Probe non-root, read-only, network-isolated container
+        run: |
+          OUT=$(docker run --rm --network none --read-only --user 65534:65534 \
+            --cap-drop ALL --security-opt no-new-privileges:true \
+            --tmpfs /tmp:rw,noexec,nosuid,size=32m \
+            --memory 128m --memory-swap 128m --cpus 0.5 --pids-limit 48 \
+            jarvis-sandbox:ci python3 -I -c "import os; print(f'UID={os.getuid()}|RO={not os.access(\"/sandbox\", os.W_OK)}')")
+          echo "Python probe: $OUT"
+          test "$OUT" = "UID=65534|RO=True"
+          JS_OUT=$(docker run --rm --network none --read-only --user 65534:65534 \
+            --cap-drop ALL --security-opt no-new-privileges:true \
+            --tmpfs /tmp:rw,noexec,nosuid,size=32m \
+            jarvis-sandbox:ci node -e "console.log(40 + 2)")
+          echo "Node probe: $JS_OUT"
+          test "$JS_OUT" = "42"
