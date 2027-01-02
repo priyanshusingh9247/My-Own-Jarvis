@@ -115,7 +115,7 @@ async def broadcast(payload: dict[str, Any]) -> None:
             _current_mode = str(payload["mode"])
             if _audio is not None:
                 _audio.set_hud_mode(_current_mode)
-        if isinstance(payload.get("theme"), str) and payload["theme"] in ("cyan", "cyber", "wildhouse", "canyon", "northfall", "emerald"):
+        if isinstance(payload.get("theme"), str) and payload["theme"] in ("cyan", "cyber", "aurora", "crimson", "northfall", "phantom"):
             _settings.hud_theme = str(payload["theme"])
             save_settings(_settings)
 
@@ -411,7 +411,7 @@ _ALLOWED_MODELS = Literal[
     "reactor", "helmet", "suit", "engine", "drone", "globe", "dna", "topology",
     "transformer", "armor", "harp", "neuro", "arcane", "particles",
 ]
-_ALLOWED_THEMES = Literal["cyan", "cyber", "wildhouse", "canyon", "northfall", "emerald"]
+_ALLOWED_THEMES = Literal["cyan", "cyber", "aurora", "crimson", "northfall", "phantom"]
 _ALLOWED_CAMERAS = Literal["iso", "top", "front", "side"]
 
 

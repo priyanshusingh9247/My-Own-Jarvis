@@ -22,10 +22,10 @@ const PINCH_RELEASE_RATIO = 0.55;
 const VISION_THEME_COLORS = {
   cyan: { primary: '#22e3ff', accent: '#ffae38' },
   cyber: { primary: '#007ba7', accent: '#ff2d95' },
-  wildhouse: { primary: '#dde6da', accent: '#ff2e8a' },
-  canyon: { primary: '#eadbc8', accent: '#19d3c5' },
+  aurora: { primary: '#00e5a3', accent: '#38bdf8' },
+  crimson: { primary: '#f1f5f9', accent: '#ff3b4e' },
   northfall: { primary: '#dce7f0', accent: '#ffd21f' },
-  emerald: { primary: '#2aff9d', accent: '#22e3ff' },
+  phantom: { primary: '#dce3ee', accent: '#a3ff12' },
 };
 
 function clamp01(v) {

@@ -817,11 +817,11 @@ function refreshTrayMenu() {
       label: 'Color Palette',
       submenu: [
         ['cyber', 'Cyber Rose (#0A0A0A / #007BA7 / #FF2D95)'],
-        ['wildhouse', 'Wildhouse (#12302A / #DDE6DA / #FF2E8A)'],
-        ['canyon', 'Siq Canyon (#2B1710 / #EADBC8 / #19D3C5)'],
+        ['aurora', 'Aurora Borealis (#071318 / #00E5A3 / #38BDF8)'],
+        ['crimson', 'Crimson Apex (#0D080A / #F1F5F9 / #FF3B4E)'],
         ['northfall', 'Northfall (#2C3540 / #DCE7F0 / #FFD21F)'],
         ['cyan', 'Classic Stark Cyan'],
-        ['emerald', 'Emerald Matrix'],
+        ['phantom', 'Phantom Volt (#0B0D12 / #DCE3EE / #A3FF12)'],
       ].map(([id, label]) => ({
         label,
         type: 'radio',

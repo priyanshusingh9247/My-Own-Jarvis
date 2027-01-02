@@ -52,11 +52,11 @@
 - Futuristic main circular HUD, transparent **All-Apps Gesture Overlay**, and **Top Notch Dynamic Island** mode.
 - Six synchronized themes across the Main HUD and Holodesk:
   - **Cyber Rose** (`#0A0A0A` / `#007BA7` / `#FF2D95`)
-  - **Wildhouse** (`#12302A` / `#DDE6DA` / `#FF2E8A`)
-  - **Siq Canyon** (`#2B1710` / `#EADBC8` / `#19D3C5`)
+  - **Aurora Borealis** (`#071318` / `#00E5A3` / `#38BDF8`)
+  - **Crimson Apex** (`#0D080A` / `#F1F5F9` / `#FF3B4E`)
   - **Northfall** (`#2C3540` / `#DCE7F0` / `#FFD21F`)
   - **Classic Stark Cyan** (`#010409` / `#24E6FF` / `#FFAE38`)
-  - **Emerald Matrix** (`#021A12` / `#2AFF9D` / `#22E3FF`)
+  - **Phantom Volt** (`#0B0D12` / `#DCE3EE` / `#A3FF12`)
 
 ### 🖐️ 3D Holodesk, Hand Gestures & Air-Drawn Sigils
 - **14 Interactive 3D Models** (Three.js): Arc Reactor, MK-VII Helmet, MK-VII Exo-Suit, Repulsor Jet, Recon Drone, Sat Globe, Quantum DNA, Neural Mesh, Transformer AI, Armor Particles, Laser Harp, Neuro Brain, Arcane Portal, and Swords Matrix.
@@ -225,7 +225,7 @@ bin\jarvis.bat close     # Stop Electron
 - `"click on Play all"`
 - `"show particle armor"` / `"open laser harp"` / `"open neuro brain"`
 - `"open palm shields"` / `"close palm shields"`
-- `"wildhouse hot pink theme"` / `"canyon turquoise theme"` / `"northfall sun yellow theme"`
+- `"aurora mint theme"` / `"crimson apex theme"` / `"northfall sun yellow theme"`
 - `"show me the earth"` / `"change the satellite view"` / `"show the earthquakes in this area"`
 - `"start a 15 minute timer"` / `"give me my daily briefing"` / `"what is the time in Tokyo"`
 - `"switch voice to emma"` / `"switch voice to george"` / `"proactive alerts off"`
@@ -246,7 +246,7 @@ Settings persist locally in `jarvis_config.json` (gitignored, written atomically
 | `stt_language` | `auto` | `"auto"` (EN + HI + Hinglish), `"hi"`, or `"en"` |
 | `tts_voice` | `bm_george` | `bm_george`, `bm_lewis`, `bf_emma`, or `Daniel` |
 | `speech_style` | `natural` | `"natural"`, `"concise"`, or `"detailed"` |
-| `hud_theme` | `cyan` | `cyan`, `cyber`, `wildhouse`, `canyon`, `northfall`, `emerald` |
+| `hud_theme` | `cyan` | `cyan`, `cyber`, `aurora`, `crimson`, `northfall`, `phantom` |
 | `voice_lock_enabled` | `true` | Require owner voiceprint verification |
 | `proactive_alerts` | `true` | Toggle ambient Companion notifications |
 | `server_host` / `server_port` | `127.0.0.1` / `8765` | Loopback-only API & WebSocket bind |

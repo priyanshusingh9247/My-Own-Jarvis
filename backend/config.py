@@ -83,7 +83,7 @@ def load_settings() -> JarvisSettings:
     if defaults.model_routing not in ("auto", "fast", "smart"):
         defaults.model_routing = "auto"
     apply_eco_defaults(defaults)
-    if defaults.hud_theme not in {"cyan", "cyber", "wildhouse", "canyon", "northfall", "emerald"}:
+    if defaults.hud_theme not in {"cyan", "cyber", "aurora", "crimson", "northfall", "phantom"}:
         defaults.hud_theme = "cyan"
     return defaults
 

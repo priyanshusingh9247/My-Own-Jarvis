@@ -77,7 +77,7 @@ TOOLS_SCHEMA = [
                     "scan": {"type": "boolean"},
                     "axes": {"type": "boolean"},
                     "auto_rotate": {"type": "boolean"},
-                    "theme": {"type": "string", "enum": ["cyan", "cyber", "wildhouse", "canyon", "northfall", "emerald"]},
+                    "theme": {"type": "string", "enum": ["cyan", "cyber", "aurora", "crimson", "northfall", "phantom"]},
                     "camera_preset": {"type": "string", "enum": ["iso", "top", "front", "side"]},
                     "spatial": {"type": "boolean"},
                     "sigil_draw": {"type": "boolean"},
@@ -1279,25 +1279,25 @@ class JarvisAgent:
                 ("cyber", "rose", "cerulean"),
                 "Cyber Rose (Jet Black, Cerulean Blue & Neon Rose)",
             ),
-            "wildhouse": (
-                ("wildhouse theme", "wildhouse", "forest green", "soft sage", "hot pink theme", "forest sage pink"),
-                ("wild", "forest", "sage", "hot pink", "pink"),
-                "Wildhouse (Forest Green, Soft Sage & Hot Pink)",
+            "aurora": (
+                ("aurora theme", "aurora", "borealis", "midnight teal", "glacier blue", "mint blue", "teal mint blue"),
+                ("aurora", "borealis", "mint", "glacier"),
+                "Aurora Borealis (Midnight Teal, Borealis Mint & Glacier Blue)",
             ),
-            "canyon": (
-                ("canyon theme", "siq theme", "siq canyon", "deep cocoa", "warm sand", "bright turquoise", "cocoa sand turquoise"),
-                ("canyon", "siq", "cocoa", "sand", "turquoise"),
-                "Siq Canyon (Deep Cocoa, Warm Sand & Bright Turquoise)",
+            "crimson": (
+                ("crimson theme", "crimson apex", "crimson", "carbon black", "titanium white", "iron crimson", "red black"),
+                ("crimson", "apex", "titanium", "red"),
+                "Crimson Apex (Carbon Black, Titanium White & Crimson Signal)",
             ),
             "northfall": (
                 ("northfall theme", "northfall", "storm gray", "storm grey", "pale sky", "sun yellow"),
                 ("north", "storm", "pale sky", "yellow"),
                 "Northfall (Storm Gray, Pale Sky & Sun Yellow)",
             ),
-            "emerald": (
-                ("emerald theme", "green theme", "हरा थीम"),
-                ("emerald", "green", "matrix"),
-                "Emerald Matrix",
+            "phantom": (
+                ("phantom theme", "phantom volt", "volt theme", "obsidian volt", "electric volt", "frost silver", "lime black"),
+                ("phantom", "volt", "lime", "obsidian"),
+                "Phantom Volt (Obsidian Slate, Frost Silver & Electric Volt)",
             ),
             "cyan": (
                 ("cyan theme", "blue theme", "default theme", "stark theme", "नीला थीम"),

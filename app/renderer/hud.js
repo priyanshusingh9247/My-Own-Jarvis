@@ -6,7 +6,7 @@ import { SpatialCardManager } from '/spatial_cards.js';
 import { SIGIL_CATALOG, SIGIL_ORDER } from '/sigils.js';
 
 const MODELS_ORDER = HOLODESK_MODELS;
-const THEMES_ORDER = ['cyan', 'cyber', 'wildhouse', 'canyon', 'northfall', 'emerald'];
+const THEMES_ORDER = ['cyan', 'cyber', 'aurora', 'crimson', 'northfall', 'phantom'];
 const VOICE_ORDER = ['bm_george', 'bm_lewis', 'bf_emma', 'Daniel'];
 const VOICE_SHORT_LABELS = {
   bm_george: 'GEORGE',
@@ -42,29 +42,29 @@ const UI_THEMES = {
     coreDot: '#ffffff',
     speakingRgb: '255, 45, 149',
   },
-  wildhouse: {
-    label: 'WILDHOUSE',
-    primary: '#dde6da',
-    primaryRgb: '221, 230, 218',
-    secondary: '#236154',
-    secondaryRgb: '35, 97, 84',
-    accent: '#ff2e8a',
-    accentRgb: '255, 46, 138',
-    scan: 'rgba(255, 46, 138, 0.90)',
-    coreDot: '#ff2e8a',
-    speakingRgb: '255, 46, 138',
+  aurora: {
+    label: 'AURORA',
+    primary: '#00e5a3',
+    primaryRgb: '0, 229, 163',
+    secondary: '#0c4a6e',
+    secondaryRgb: '12, 74, 110',
+    accent: '#38bdf8',
+    accentRgb: '56, 189, 248',
+    scan: 'rgba(56, 189, 248, 0.90)',
+    coreDot: '#38bdf8',
+    speakingRgb: '0, 229, 163',
   },
-  canyon: {
-    label: 'SIQ CANYON',
-    primary: '#eadbc8',
-    primaryRgb: '234, 219, 200',
-    secondary: '#6e3f2d',
-    secondaryRgb: '110, 63, 45',
-    accent: '#19d3c5',
-    accentRgb: '25, 211, 197',
-    scan: 'rgba(25, 211, 197, 0.90)',
-    coreDot: '#19d3c5',
-    speakingRgb: '25, 211, 197',
+  crimson: {
+    label: 'CRIMSON APEX',
+    primary: '#f1f5f9',
+    primaryRgb: '241, 245, 249',
+    secondary: '#4c1d24',
+    secondaryRgb: '76, 29, 36',
+    accent: '#ff3b4e',
+    accentRgb: '255, 59, 78',
+    scan: 'rgba(255, 59, 78, 0.92)',
+    coreDot: '#ff3b4e',
+    speakingRgb: '255, 59, 78',
   },
   northfall: {
     label: 'NORTHFALL',
@@ -78,17 +78,17 @@ const UI_THEMES = {
     coreDot: '#ffd21f',
     speakingRgb: '255, 210, 31',
   },
-  emerald: {
-    label: 'EMERALD MATRIX',
-    primary: '#2aff9d',
-    primaryRgb: '42, 255, 157',
-    secondary: '#22e3ff',
-    secondaryRgb: '34, 227, 255',
-    accent: '#7bf5ff',
-    accentRgb: '123, 245, 255',
-    scan: 'rgba(42, 255, 157, 0.85)',
-    coreDot: '#e2fff1',
-    speakingRgb: '42, 255, 157',
+  phantom: {
+    label: 'PHANTOM VOLT',
+    primary: '#dce3ee',
+    primaryRgb: '220, 227, 238',
+    secondary: '#313a4d',
+    secondaryRgb: '49, 58, 77',
+    accent: '#a3ff12',
+    accentRgb: '163, 255, 18',
+    scan: 'rgba(163, 255, 18, 0.90)',
+    coreDot: '#a3ff12',
+    speakingRgb: '163, 255, 18',
   },
 };
 

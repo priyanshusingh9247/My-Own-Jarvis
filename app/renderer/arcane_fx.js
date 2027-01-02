@@ -3,10 +3,10 @@
 const PALETTES = {
   arcane: { primary: '#56ff8f', secondary: '#ffd56b', glow: '#3dff9b', bg: 'rgba(6, 36, 22, 0.88)' },
   cyber: { primary: '#007ba7', secondary: '#ff2d95', glow: '#ff2d95', bg: 'rgba(10, 10, 10, 0.90)' },
-  wildhouse: { primary: '#dde6da', secondary: '#ff2e8a', glow: '#ff2e8a', bg: 'rgba(18, 48, 42, 0.90)' },
-  canyon: { primary: '#eadbc8', secondary: '#19d3c5', glow: '#19d3c5', bg: 'rgba(43, 23, 16, 0.90)' },
+  aurora: { primary: '#00e5a3', secondary: '#38bdf8', glow: '#38bdf8', bg: 'rgba(7, 19, 24, 0.90)' },
+  crimson: { primary: '#f1f5f9', secondary: '#ff3b4e', glow: '#ff3b4e', bg: 'rgba(13, 8, 10, 0.90)' },
   northfall: { primary: '#dce7f0', secondary: '#ffd21f', glow: '#ffd21f', bg: 'rgba(44, 53, 64, 0.90)' },
-  emerald: { primary: '#2aff9d', secondary: '#22e3ff', glow: '#4dffad', bg: 'rgba(4, 30, 22, 0.88)' },
+  phantom: { primary: '#dce3ee', secondary: '#a3ff12', glow: '#a3ff12', bg: 'rgba(11, 13, 18, 0.90)' },
   cyan: { primary: '#22e3ff', secondary: '#ffae38', glow: '#5ef6ff', bg: 'rgba(4, 18, 34, 0.88)' },
 };
 
