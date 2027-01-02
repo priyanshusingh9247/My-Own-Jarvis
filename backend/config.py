@@ -36,6 +36,13 @@ class JarvisSettings:
     location_label: str = "Local Station"
     owner_name: str = "Priyanshu"
     hud_theme: str = "cyan"
+    pet_enabled: bool = True
+    pet_floating: bool = False
+    pet_name: str = "SPARK"
+    pet_outfit: str = "winter"  # "winter" | "antenna" | "headset" | "cap" | "halo"
+    pet_size: str = "m"  # "s" | "m" | "l"
+    pet_roam: bool = True
+    pet_snow: bool = False
     voice_lock_enabled: bool = True
     voice_threshold: float = 0.48
     proactive_alerts: bool = True
@@ -85,6 +92,16 @@ def load_settings() -> JarvisSettings:
     apply_eco_defaults(defaults)
     if defaults.hud_theme not in {"cyan", "cyber", "aurora", "crimson", "northfall", "phantom"}:
         defaults.hud_theme = "cyan"
+    if defaults.pet_outfit not in {"winter", "antenna", "headset", "cap", "halo"}:
+        defaults.pet_outfit = "winter"
+    if defaults.pet_size not in {"s", "m", "l"}:
+        defaults.pet_size = "m"
+    clean_pet_name = "".join(ch for ch in str(defaults.pet_name or "SPARK") if ch.isalnum() or ch in (" ", "-", "_")).strip()
+    defaults.pet_name = (clean_pet_name[:20] or "SPARK").upper()
+    defaults.pet_enabled = bool(defaults.pet_enabled)
+    defaults.pet_floating = bool(defaults.pet_floating)
+    defaults.pet_roam = bool(defaults.pet_roam)
+    defaults.pet_snow = bool(defaults.pet_snow)
     return defaults
 
 

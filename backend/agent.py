@@ -1313,6 +1313,69 @@ class JarvisAgent:
                 await self.hud_callback(cmd_th)
                 return {"reply": f"Switching interface palette to {label}, sir.", "action": f"theme:{theme_key}"}
 
+        pet_name_low = (self.settings.pet_name or "spark").lower()
+        is_tech_spark = any(w in cleaned for w in ("apache spark", "pyspark", "spark sql", "spark streaming", "spark job"))
+        has_pet_ref = not is_tech_spark and bool(
+            re.search(rf"\b(?:pet|desk robot|mini robot|mini pet|robot buddy|{re.escape(pet_name_low)})\b", cleaned)
+        )
+        if has_pet_ref:
+            if any(w in cleaned for w in ("float", "desktop", "pop out", "bahar", "outside", "screen pe")):
+                turn_off = any(w in cleaned for w in ("off", "stop", "dock", "close", "band", "wapas", "inside"))
+                await self.hud_callback({"type": "pet_command", "enabled": True, "floating": not turn_off})
+                return {
+                    "reply": (
+                        f"Docking {self.settings.pet_name} back into the HUD, sir."
+                        if turn_off
+                        else f"Popping {self.settings.pet_name} out as a floating desktop companion, sir."
+                    ),
+                    "action": "pet:dock" if turn_off else "pet:float",
+                }
+            if any(w in cleaned for w in ("dock", "wapas", "inside hud")):
+                await self.hud_callback({"type": "pet_command", "enabled": True, "floating": False})
+                return {"reply": f"Docking {self.settings.pet_name} back inside the HUD, sir.", "action": "pet:dock"}
+            if any(w in cleaned for w in ("hide", "chhupa", "chupa", "remove", "off", "band", "close")):
+                await self.hud_callback({"type": "pet_command", "enabled": False, "floating": False})
+                return {"reply": f"Tucking {self.settings.pet_name} away for now, sir. Say show my pet anytime.", "action": "pet:hide"}
+            if any(w in cleaned for w in ("dance", "nach", "boogie", "party")):
+                await self.hud_callback({"type": "pet_command", "enabled": True, "action": "dance"})
+                return {"reply": f"{self.settings.pet_name} is busting a move, sir.", "action": "pet:dance"}
+            if any(w in cleaned for w in ("wave", "say hi", "hello", "namaste", "hii")):
+                await self.hud_callback({"type": "pet_command", "enabled": True, "action": "wave"})
+                return {"reply": f"{self.settings.pet_name} waves hello, sir.", "action": "pet:wave"}
+            if any(w in cleaned for w in ("pat", "headpat", "love", "cuddle", "cute", "good boy")):
+                await self.hud_callback({"type": "pet_command", "enabled": True, "action": "pat"})
+                return {"reply": f"{self.settings.pet_name} loved that pat, sir.", "action": "pet:pat"}
+            if any(w in cleaned for w in ("sleep", "nap", "so ja", "soja", "rest")):
+                await self.hud_callback({"type": "pet_command", "enabled": True, "action": "nap"})
+                return {"reply": f"{self.settings.pet_name} is curling up for a quick nap, sir.", "action": "pet:nap"}
+            if any(w in cleaned for w in ("wake", "uth ja", "uthja", "get up")):
+                await self.hud_callback({"type": "pet_command", "enabled": True, "action": "wake"})
+                return {"reply": f"{self.settings.pet_name} is wide awake and ready, sir.", "action": "pet:wake"}
+            if any(w in cleaned for w in ("jump", "hop", "kood")):
+                await self.hud_callback({"type": "pet_command", "enabled": True, "action": "jump"})
+                return {"reply": f"Boing! {self.settings.pet_name} jumped, sir.", "action": "pet:jump"}
+            for outfit_key, outfit_words in (
+                ("winter", ("beanie", "scarf", "winter", "snow hat")),
+                ("headset", ("headset", "headphones", "earphone")),
+                ("cap", ("cap", "snapback", "baseball")),
+                ("halo", ("halo", "ring", "cyber ring")),
+                ("antenna", ("antenna", "no hat", "bare", "classic")),
+            ):
+                if any(ow in cleaned for ow in outfit_words):
+                    await self.hud_callback({"type": "pet_command", "enabled": True, "outfit": outfit_key})
+                    return {"reply": f"Switching {self.settings.pet_name}'s outfit to {outfit_key}, sir.", "action": f"pet:outfit:{outfit_key}"}
+            if any(w in cleaned for w in ("snow", "barf")):
+                snow_off = any(w in cleaned for w in ("no snow", "stop snow", "hide snow", "band"))
+                await self.hud_callback({"type": "pet_command", "enabled": True, "snow": not snow_off})
+                return {"reply": f"Pet snowfall turned {'off' if snow_off else 'on'}, sir.", "action": "pet:snow"}
+            if any(w in cleaned for w in ("roam", "walk", "patrol")):
+                stay = any(w in cleaned for w in ("stop", "stay", "ruko", "dont", "don t"))
+                await self.hud_callback({"type": "pet_command", "enabled": True, "roam": not stay})
+                return {"reply": f"{self.settings.pet_name} will {'stay put' if stay else 'patrol along the desk'}, sir.", "action": "pet:roam"}
+            if any(w in cleaned for w in ("show", "dikha", "bring back", "open", "on", "summon", "lao")):
+                await self.hud_callback({"type": "pet_command", "enabled": True, "action": "wave"})
+                return {"reply": f"{self.settings.pet_name} is right here, sir.", "action": "pet:show"}
+
         for view_key, view_aliases in {
             "iso": ("iso view", "isometric view", "3d angle"),
             "top": ("top view", "overhead view", "plan view"),

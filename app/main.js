@@ -69,6 +69,11 @@ const OLLAMA_URL = 'http://127.0.0.1:11434/api/tags';
 
 let mainWindow = null;
 let islandWindow = null;
+let petWindow = null;
+let petEnabled = true;
+let petFloating = false;
+let petFloatHoldUntil = 0;
+let petRoamAccumX = 0;
 let tray = null;
 let backendProc = null;
 let ollamaProc = null;
@@ -342,6 +347,113 @@ function createIslandWindow() {
     }
   });
   return islandWindow;
+}
+
+const PET_WIN_W = 316;
+const PET_WIN_H = 410;
+
+function getPetDefaultBounds() {
+  const wa = screen.getPrimaryDisplay().workArea;
+  return {
+    x: Math.round(wa.x + 28),
+    y: Math.round(wa.y + wa.height - PET_WIN_H + 4),
+    width: PET_WIN_W,
+    height: PET_WIN_H,
+  };
+}
+
+function createPetWindow() {
+  if (petWindow && !petWindow.isDestroyed()) return petWindow;
+  const b = getPetDefaultBounds();
+  petWindow = new BrowserWindow({
+    ...b,
+    frame: false,
+    transparent: true,
+    backgroundColor: '#00000000',
+    hasShadow: false,
+    resizable: false,
+    movable: false,
+    maximizable: false,
+    minimizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    acceptFirstMouse: true,
+    show: false,
+    title: 'J.A.R.V.I.S. Desk Pet',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      webSecurity: true,
+      allowRunningInsecureContent: false,
+      experimentalFeatures: false,
+      webviewTag: false,
+      navigateOnDragDrop: false,
+      backgroundThrottling: false,
+    },
+  });
+  petWindow.setAlwaysOnTop(true, 'floating');
+  petWindow.setIgnoreMouseEvents(true, { forward: true });
+  petWindow.loadURL(`${BACKEND_URL}/pet_win.html`);
+  petWindow.on('close', (e) => {
+    if (!isQuitting) {
+      e.preventDefault();
+      petWindow.hide();
+    }
+  });
+  return petWindow;
+}
+
+function setPetWindowVisible(showFloat) {
+  petFloating = Boolean(showFloat);
+  if (petFloating && petEnabled) {
+    const pw = createPetWindow();
+    pw.setAlwaysOnTop(true, 'floating');
+    if (process.platform === 'darwin' && !pw.isVisibleOnAllWorkspaces()) {
+      pw.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    }
+    if (!pw.isVisible()) {
+      pw.setBounds(getPetDefaultBounds());
+      pw.showInactive();
+    }
+  } else if (petWindow && !petWindow.isDestroyed()) {
+    if (process.platform === 'darwin' && petWindow.isVisibleOnAllWorkspaces()) {
+      petWindow.setVisibleOnAllWorkspaces(false);
+    }
+    if (petWindow.isVisible()) petWindow.hide();
+  }
+  refreshTrayMenu();
+}
+
+function movePetWindowBy(dx, dy) {
+  if (!petWindow || petWindow.isDestroyed() || !petWindow.isVisible()) return;
+  const cur = petWindow.getBounds();
+  const disp = screen.getDisplayMatching(cur).workArea;
+  const nx = Math.round(Math.max(disp.x - 96, Math.min(disp.x + disp.width - PET_WIN_W + 96, cur.x + dx)));
+  const ny = Math.round(Math.max(disp.y - 210, Math.min(disp.y + disp.height - PET_WIN_H + 10, cur.y + dy)));
+  petWindow.setBounds({ x: nx, y: ny, width: PET_WIN_W, height: PET_WIN_H }, false);
+}
+
+function roamPetWindowStep(dx) {
+  if (!petWindow || petWindow.isDestroyed() || !petWindow.isVisible()) return;
+  if (!Number.isFinite(dx) || Math.abs(dx) > 40) return;
+  petRoamAccumX += dx;
+  if (Math.abs(petRoamAccumX) < 1) return;
+  const step = Math.trunc(petRoamAccumX);
+  petRoamAccumX -= step;
+  const cur = petWindow.getBounds();
+  const disp = screen.getDisplayMatching(cur).workArea;
+  const minX = disp.x - 76;
+  const maxX = disp.x + disp.width - PET_WIN_W + 76;
+  let nx = cur.x + step;
+  let bounced = false;
+  if (nx <= minX) { nx = minX; bounced = true; }
+  if (nx >= maxX) { nx = maxX; bounced = true; }
+  petWindow.setBounds({ x: nx, y: cur.y, width: PET_WIN_W, height: PET_WIN_H }, false);
+  if (bounced) {
+    petWindow.webContents.send('jarvis:pet-bounce');
+  }
 }
 
 function setWindowLayout(layout) {
@@ -814,6 +926,40 @@ function refreshTrayMenu() {
       },
     },
     {
+      label: 'Desk Robot Pet',
+      submenu: [
+        {
+          label: 'Show Pet',
+          type: 'checkbox',
+          checked: petEnabled,
+          click: async (item) => {
+            petEnabled = item.checked;
+            petFloatHoldUntil = Date.now() + 3000;
+            if (!petEnabled) setPetWindowVisible(false);
+            await postBackend('/api/pet', { enabled: petEnabled, ...(petEnabled ? {} : { floating: false }) });
+            refreshTrayMenu();
+          },
+        },
+        {
+          label: 'Floating Desktop Mini-Pet',
+          type: 'checkbox',
+          checked: petFloating,
+          click: async (item) => {
+            petEnabled = true;
+            petFloatHoldUntil = Date.now() + 3000;
+            setPetWindowVisible(item.checked);
+            await postBackend('/api/pet', { enabled: true, floating: item.checked });
+            refreshTrayMenu();
+          },
+        },
+        { type: 'separator' },
+        { label: 'Wave Hello', click: () => postBackend('/api/pet', { enabled: true, action: 'wave' }) },
+        { label: 'Dance', click: () => postBackend('/api/pet', { enabled: true, action: 'dance' }) },
+        { label: 'Pat / Love', click: () => postBackend('/api/pet', { enabled: true, action: 'pat' }) },
+        { label: 'Nap / Wake', click: () => postBackend('/api/pet', { enabled: true, action: 'toggle_nap' }) },
+      ],
+    },
+    {
       label: 'Color Palette',
       submenu: [
         ['cyber', 'Cyber Rose (#0A0A0A / #007BA7 / #FF2D95)'],
@@ -884,6 +1030,8 @@ function createTray() {
       const nextProactive = h.proactive_alerts !== false;
       const nextVoice = h.tts_voice || ttsVoice;
       const nextStyle = h.speech_style || speechStyle;
+      const nextPetEnabled = h.pet ? h.pet.enabled !== false : petEnabled;
+      const nextPetFloating = h.pet ? Boolean(h.pet.floating) : petFloating;
       if (
         h.mode !== currentMode ||
         h.mic_enabled !== micEnabled ||
@@ -892,6 +1040,8 @@ function createTray() {
         nextVoice !== ttsVoice ||
         nextStyle !== speechStyle ||
         nextProactive !== proactiveAlerts ||
+        nextPetEnabled !== petEnabled ||
+        nextPetFloating !== petFloating ||
         (h.hud_theme && h.hud_theme !== hudTheme)
       ) {
         currentMode = h.mode || currentMode;
@@ -902,6 +1052,12 @@ function createTray() {
         speechStyle = nextStyle;
         proactiveAlerts = nextProactive;
         hudTheme = h.hud_theme || hudTheme;
+        if (Date.now() >= petFloatHoldUntil) {
+          petEnabled = nextPetEnabled;
+          if (nextPetFloating !== petFloating || (!petEnabled && petWindow && !petWindow.isDestroyed() && petWindow.isVisible())) {
+            setPetWindowVisible(petEnabled && nextPetFloating);
+          }
+        }
         if (Date.now() >= layoutHoldUntil) {
           setWindowLayout(currentMode === 'overlay' ? 'overlay' : currentMode === 'island' ? 'island' : 'full');
         }
@@ -1019,11 +1175,16 @@ app.whenReady().then(async () => {
       cameraEnabled = h.camera_enabled !== false;
       languageMode = h.language_mode || 'auto';
       hudTheme = h.hud_theme || 'cyan';
+      if (h.pet) {
+        petEnabled = h.pet.enabled !== false;
+        petFloating = Boolean(h.pet.floating);
+      }
     }
 
     buildAppMenu();
     createWindow();
     createIslandWindow();
+    if (petEnabled && petFloating) setPetWindowVisible(true);
     createTray();
     logMain('INFO', 'windows and tray created');
 
@@ -1093,6 +1254,28 @@ ipcMain.on('jarvis:island-expand', (e, flag) => {
   if (!isTrustedIpcSender(e)) return;
   setIslandExpanded(Boolean(flag));
 });
+ipcMain.on('jarvis:pet-float', (e, flag) => {
+  if (!isTrustedIpcSender(e)) return;
+  petFloatHoldUntil = Date.now() + 3000;
+  if (flag) petEnabled = true;
+  setPetWindowVisible(Boolean(flag));
+});
+ipcMain.on('jarvis:pet-ignore-mouse', (e, flag) => {
+  if (!isTrustedIpcSender(e) || !petWindow || petWindow.isDestroyed()) return;
+  if (flag) petWindow.setIgnoreMouseEvents(true, { forward: true });
+  else petWindow.setIgnoreMouseEvents(false);
+});
+ipcMain.on('jarvis:pet-move', (e, payload) => {
+  if (!isTrustedIpcSender(e) || !payload || typeof payload !== 'object') return;
+  const dx = Number(payload.dx);
+  const dy = Number(payload.dy);
+  if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
+  movePetWindowBy(Math.max(-240, Math.min(240, dx)), Math.max(-240, Math.min(240, dy)));
+});
+ipcMain.on('jarvis:pet-roam-step', (e, dx) => {
+  if (!isTrustedIpcSender(e)) return;
+  roamPetWindowStep(Number(dx));
+});
 ipcMain.on('jarvis:minimize', (e) => {
   if (!isTrustedIpcSender(e)) return;
   hideHud();
@@ -1118,6 +1301,11 @@ app.on('before-quit', () => {
   if (islandWindow && !islandWindow.isDestroyed()) {
     try {
       islandWindow.destroy();
+    } catch {}
+  }
+  if (petWindow && !petWindow.isDestroyed()) {
+    try {
+      petWindow.destroy();
     } catch {}
   }
   if (backendProc && !backendProc.killed) {

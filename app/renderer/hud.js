@@ -4,6 +4,7 @@ import { HolodeskVision } from '/vision.js';
 import { EMOTION_ATLAS, renderEyeAndMriHUD } from '/neuro_brain.js';
 import { SpatialCardManager } from '/spatial_cards.js';
 import { SIGIL_CATALOG, SIGIL_ORDER } from '/sigils.js';
+import { createJarvisPet } from '/pet.js';
 
 const MODELS_ORDER = HOLODESK_MODELS;
 const THEMES_ORDER = ['cyan', 'cyber', 'aurora', 'crimson', 'northfall', 'phantom'];
@@ -17,6 +18,7 @@ const VOICE_SHORT_LABELS = {
 let activeVoiceId = 'bm_george';
 let proactiveAlertsEnabled = true;
 let streamingBubble = null;
+let deskPet = null;
 const UI_THEMES = {
   cyan: {
     label: 'STARK CYAN',
@@ -1256,6 +1258,11 @@ function connectWS() {
           ps.textContent = msg.settings.screen_capture_trusted ? 'SCR: READY' : 'SCR: OFF';
         }
         if (msg.settings.hud_theme) applyInterfaceTheme(msg.settings.hud_theme, false);
+        if (msg.settings.owner_name && deskPet) deskPet.setOwnerName(msg.settings.owner_name);
+        if (msg.settings.pet && deskPet) {
+          deskPet.applyState(msg.settings.pet);
+          syncPetRestorePill(msg.settings.pet);
+        }
         if (msg.settings.tts_voice) syncVoicePill(msg.settings.tts_voice);
         if (typeof msg.settings.proactive_alerts === 'boolean') syncPulsePill(msg.settings.proactive_alerts);
         if (msg.settings.docker) syncDockerPill(msg.settings.docker);
@@ -1274,7 +1281,17 @@ function connectWS() {
       renderTimersUI(msg.timers || []);
     } else if (msg.type === 'life_update') {
       renderLifeOS(msg);
+    } else if (msg.type === 'pet_update') {
+      if (deskPet && msg.pet) deskPet.applyState(msg.pet, msg.action);
+      if (msg.pet) syncPetRestorePill(msg.pet);
+      if (window.jarvisDesktop?.setPetFloating && msg.pet) {
+        window.jarvisDesktop.setPetFloating(Boolean(msg.pet.enabled && msg.pet.floating));
+      }
     } else if (msg.type === 'timer_alert') {
+      if (deskPet) {
+        deskPet.triggerAction('jump');
+        deskPet.showBubble('Timer done!', 2800);
+      }
       renderTimersUI(msg.timers || []);
       if (!IS_ISLAND_VIEW && msg.text) {
         appendMessage('jarvis', msg.text, 'TIMER ALERT');
@@ -1316,6 +1333,7 @@ function connectWS() {
       if (!IS_ISLAND_VIEW) {
         reactorWrap?.classList.toggle('listening', Boolean(msg.active));
         el('core-state').textContent = msg.active ? 'LISTENING...' : 'ONLINE';
+        if (deskPet) deskPet.setJarvisState(msg.active ? 'listening' : 'idle', msg.active ? 'Listening...' : '');
       }
     } else if (msg.type === 'tts_state') {
       speaking = Boolean(msg.speaking);
@@ -1323,9 +1341,11 @@ function connectWS() {
         reactorWrap?.classList.toggle('speaking', speaking);
         if (!speaking) audioLevel = 0;
         el('core-state').textContent = speaking ? 'SPEAKING' : 'ONLINE';
+        if (deskPet) deskPet.setJarvisState(speaking ? 'speaking' : 'idle');
       }
     } else if (msg.type === 'clap_detected') {
       audioLevel = 1.0;
+      if (deskPet) deskPet.triggerAction('wave');
       if (!IS_ISLAND_VIEW && window.jarvisDesktop) window.jarvisDesktop.summon();
     } else if (msg.type === 'stt_translated') {
       if (!IS_ISLAND_VIEW && msg.to) {
@@ -1413,6 +1433,9 @@ function connectWS() {
       }
     } else if (msg.type === 'hud_command') {
       if (msg.bring_to_front && !IS_ISLAND_VIEW && window.jarvisDesktop) window.jarvisDesktop.summon();
+      if (deskPet && typeof msg.thinking === 'boolean') {
+        deskPet.setJarvisState(msg.thinking ? 'thinking' : 'idle', msg.thinking ? 'Thinking...' : '');
+      }
       if (msg.mode) setMode(msg.mode);
       if (msg.theme && THEMES_ORDER.includes(msg.theme)) {
         applyInterfaceTheme(msg.theme, false);
@@ -2179,6 +2202,62 @@ function syncAppsContextUI(summary, permissions = []) {
   const activeExt = summary.front_external_app || el('app-val')?.textContent || 'Workspace';
   if (foot) {
     foot.textContent = `UPLINK: NOMINAL • APPS: ${cnt} (${activeExt}) • HARP + NEURO BRAIN + AUTONOMOUS SOLVE`;
+  }
+}
+
+function syncPetRestorePill(petState) {
+  const pill = el('btn-pet-restore');
+  if (!pill || !petState) return;
+  const shouldShow = !petState.enabled || Boolean(petState.floating);
+  pill.classList.toggle('hidden', !shouldShow);
+  pill.textContent = !petState.enabled
+    ? `SHOW ${petState.name || 'SPARK'}`
+    : `DOCK ${petState.name || 'SPARK'}`;
+}
+
+if (!IS_ISLAND_VIEW) {
+  deskPet = createJarvisPet({
+    mode: 'hud',
+    mountEl: document.body,
+    onSaveState: async (patch) => {
+      try {
+        const res = await fetch('/api/pet', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(patch),
+        });
+        if (res.ok) {
+          const data = await res.json();
+          if (data?.pet) syncPetRestorePill(data.pet);
+        }
+      } catch {}
+    },
+    onQuickAsk: () => {
+      setMode('main');
+      const inp = el('cmd-input');
+      if (inp) {
+        inp.focus();
+        inp.select();
+      }
+    },
+    onToggleFloat: (nextFloat) => {
+      if (window.jarvisDesktop?.setPetFloating) {
+        window.jarvisDesktop.setPetFloating(Boolean(nextFloat));
+      }
+    },
+  });
+  const restoreBtn = el('btn-pet-restore');
+  if (restoreBtn) {
+    restoreBtn.addEventListener('click', async () => {
+      try {
+        await fetch('/api/pet', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ enabled: true, floating: false, action: 'wave' }),
+        });
+      } catch {}
+      if (window.jarvisDesktop?.setPetFloating) window.jarvisDesktop.setPetFloating(false);
+    });
   }
 }
 

@@ -427,22 +427,15 @@ class AudioEngine:
         self._duck_gain = 1.0
 
     def interrupt(self, clear_queue: bool = True) -> int:
-        """Immediately halt active/queued speech output and optionally drain stale mic utterances."""
+        """Immediately halt active/queued speech output without blocking the event loop on CoreAudio."""
         with self._tts_gen_lock:
             self._speech_gen += 1
             gen = self._speech_gen
             self._interrupt_event.set()
-        try:
-            sd.stop()
-        except Exception:
-            pass
-        with self._out_stream_lock:
-            stream_ref = self._active_out_stream
-            if stream_ref is not None:
-                try:
-                    stream_ref.abort()
-                except Exception:
-                    pass
+        # Never call sd.stop()/stream.abort() synchronously here — on macOS CoreAudio
+        # calling FinishStoppingStream across threads races HALB_Mutex against the owning
+        # audio thread's write/stop/close and can deadlock uvloop. Both _write_stream_metered
+        # and _play_with_meter check _should_abort_speech(gen) every <=25-40ms and stop cleanly.
         if clear_queue:
             while True:
                 try:
@@ -1005,15 +998,16 @@ class AudioEngine:
                 finally:
                     if out_stream is not None:
                         with self._out_stream_lock:
-                            self._active_out_stream = None
-                            try:
-                                out_stream.stop()
-                            except Exception:
-                                pass
-                            try:
-                                out_stream.close()
-                            except Exception:
-                                pass
+                            if self._active_out_stream is out_stream:
+                                self._active_out_stream = None
+                        try:
+                            out_stream.stop()
+                        except Exception:
+                            pass
+                        try:
+                            out_stream.close()
+                        except Exception:
+                            pass
                     self._is_speaking = False
                     self._current_tts_text = ""
                     now_ts = time.monotonic()
@@ -1078,15 +1072,16 @@ class AudioEngine:
             finally:
                 if out_stream is not None:
                     with self._out_stream_lock:
-                        self._active_out_stream = None
-                        try:
-                            out_stream.stop()
-                        except Exception:
-                            pass
-                        try:
-                            out_stream.close()
-                        except Exception:
-                            pass
+                        if self._active_out_stream is out_stream:
+                            self._active_out_stream = None
+                    try:
+                        out_stream.stop()
+                    except Exception:
+                        pass
+                    try:
+                        out_stream.close()
+                    except Exception:
+                        pass
                 self._is_speaking = False
                 self._current_tts_text = ""
                 now_ts = time.monotonic()

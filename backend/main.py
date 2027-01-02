@@ -108,6 +108,61 @@ async def perform_stop(transcript_text: str | None = None) -> dict[str, Any]:
     return {"reply": "Stopped.", "action": "stop", "stopped": True}
 
 
+_ALLOWED_PET_OUTFITS = ("winter", "antenna", "headset", "cap", "halo")
+_ALLOWED_PET_SIZES = ("s", "m", "l")
+_ALLOWED_PET_ACTIONS = ("pat", "wave", "dance", "nap", "wake", "jump", "toggle_nap")
+
+
+def _pet_state_dict() -> dict[str, Any]:
+    return {
+        "enabled": bool(_settings.pet_enabled),
+        "floating": bool(_settings.pet_floating),
+        "name": _settings.pet_name,
+        "outfit": _settings.pet_outfit,
+        "size": _settings.pet_size,
+        "roam": bool(_settings.pet_roam),
+        "snow": bool(_settings.pet_snow),
+    }
+
+
+def _sanitize_pet_name(raw: str) -> str:
+    cleaned = "".join(ch for ch in str(raw or "") if ch.isalnum() or ch in (" ", "-", "_")).strip()
+    cleaned = re.sub(r"\s+", " ", cleaned)
+    return (cleaned[:20] or "SPARK").upper()
+
+
+def _apply_pet_patch(data: dict[str, Any]) -> bool:
+    changed = False
+    if isinstance(data.get("enabled"), bool) and data["enabled"] != _settings.pet_enabled:
+        _settings.pet_enabled = data["enabled"]
+        changed = True
+    if isinstance(data.get("floating"), bool) and data["floating"] != _settings.pet_floating:
+        _settings.pet_floating = data["floating"]
+        changed = True
+    if isinstance(data.get("roam"), bool) and data["roam"] != _settings.pet_roam:
+        _settings.pet_roam = data["roam"]
+        changed = True
+    if isinstance(data.get("snow"), bool) and data["snow"] != _settings.pet_snow:
+        _settings.pet_snow = data["snow"]
+        changed = True
+    outfit = data.get("outfit")
+    if isinstance(outfit, str) and outfit in _ALLOWED_PET_OUTFITS and outfit != _settings.pet_outfit:
+        _settings.pet_outfit = outfit
+        changed = True
+    size = data.get("size")
+    if isinstance(size, str) and size in _ALLOWED_PET_SIZES and size != _settings.pet_size:
+        _settings.pet_size = size
+        changed = True
+    if isinstance(data.get("name"), str) and data["name"].strip():
+        next_name = _sanitize_pet_name(data["name"])
+        if next_name != _settings.pet_name:
+            _settings.pet_name = next_name
+            changed = True
+    if changed:
+        save_settings(_settings)
+    return changed
+
+
 async def broadcast(payload: dict[str, Any]) -> None:
     global _current_mode
     if payload.get("type") == "hud_command":
@@ -118,6 +173,14 @@ async def broadcast(payload: dict[str, Any]) -> None:
         if isinstance(payload.get("theme"), str) and payload["theme"] in ("cyan", "cyber", "aurora", "crimson", "northfall", "phantom"):
             _settings.hud_theme = str(payload["theme"])
             save_settings(_settings)
+    elif payload.get("type") == "pet_command":
+        _apply_pet_patch(payload)
+        action = payload.get("action")
+        payload = {
+            "type": "pet_update",
+            "pet": _pet_state_dict(),
+            **({"action": action} if isinstance(action, str) and action in _ALLOWED_PET_ACTIONS else {}),
+        }
 
     dead: list[WebSocket] = []
     for ws in list(_clients):
@@ -438,6 +501,17 @@ class ModeRequest(BaseModel):
     earth_zoom: float | None = None
 
 
+class PetRequest(BaseModel):
+    enabled: bool | None = None
+    floating: bool | None = None
+    roam: bool | None = None
+    snow: bool | None = None
+    name: str | None = Field(default=None, min_length=1, max_length=24)
+    outfit: Literal["winter", "antenna", "headset", "cap", "halo"] | None = None
+    size: Literal["s", "m", "l"] | None = None
+    action: Literal["pat", "wave", "dance", "nap", "wake", "jump", "toggle_nap"] | None = None
+
+
 class EarthStateRequest(BaseModel):
     lat: float | None = Field(default=None, ge=-85.0, le=85.0)
     lon: float | None = Field(default=None, ge=-180.0, le=180.0)
@@ -594,6 +668,7 @@ async def health(request: Request) -> JSONResponse:
             "quiet_mode": _companion.is_quiet_active(),
             "audio": _audio.health_info() if _audio else {},
             "hud_theme": _settings.hud_theme,
+            "pet": _pet_state_dict(),
             "owner_name": _settings.owner_name,
             "timers": _productivity.list_timers(),
             "life_summary": _life.overview()["stats"],
@@ -745,6 +820,23 @@ async def hud_endpoint(req: ModeRequest) -> JSONResponse:
             payload[field_name] = val
     await broadcast(payload)
     return JSONResponse({"ok": True, **payload})
+
+
+@app.get("/api/pet")
+async def get_pet_endpoint() -> JSONResponse:
+    return JSONResponse({"ok": True, "pet": _pet_state_dict()})
+
+
+@app.post("/api/pet")
+async def update_pet_endpoint(req: PetRequest) -> JSONResponse:
+    patch = req.model_dump(exclude_none=True)
+    action = patch.pop("action", None)
+    _apply_pet_patch(patch)
+    msg: dict[str, Any] = {"type": "pet_update", "pet": _pet_state_dict()}
+    if action:
+        msg["action"] = action
+    await broadcast(msg)
+    return JSONResponse({"ok": True, "pet": _pet_state_dict(), **({"action": action} if action else {})})
 
 
 @app.post("/api/jobs")
@@ -1300,6 +1392,7 @@ async def websocket_endpoint(ws: WebSocket) -> None:
                     "stt_model": _settings.stt_model,
                     "ollama_model": await _agent.resolve_model() if _agent else _settings.ollama_model,
                     "hud_theme": _settings.hud_theme,
+                    "pet": _pet_state_dict(),
                     "owner_name": _settings.owner_name,
                     "timers": _productivity.list_timers(),
                     "life_summary": _life.overview()["stats"],
