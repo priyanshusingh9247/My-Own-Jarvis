@@ -219,12 +219,14 @@ class MacInputController:
         for idx in range(1, max(1, count) + 1):
             ev_down = _cg.CGEventCreateMouseEvent(None, kCGEventLeftMouseDown, pt, 0)
             if ev_down:
+                _cg.CGEventSetFlags(ev_down, 0)
                 _cg.CGEventSetIntegerValueField(ev_down, kCGMouseEventClickState, idx)
                 _cg.CGEventPost(kCGHIDEventTap, ev_down)
                 _cg.CFRelease(ev_down)
             time.sleep(0.03)
             ev_up = _cg.CGEventCreateMouseEvent(None, kCGEventLeftMouseUp, pt, 0)
             if ev_up:
+                _cg.CGEventSetFlags(ev_up, 0)
                 _cg.CGEventSetIntegerValueField(ev_up, kCGMouseEventClickState, idx)
                 _cg.CGEventPost(kCGHIDEventTap, ev_up)
                 _cg.CFRelease(ev_up)
@@ -261,8 +263,8 @@ class MacInputController:
         for idx, down in enumerate((True, False)):
             ev = _cg.CGEventCreateKeyboardEvent(None, int(keycode), down)
             if ev:
-                if flags:
-                    _cg.CGEventSetFlags(ev, int(flags))
+                # Explicitly set flags (including 0) so prior Cmd/Ctrl modifiers never stick to subsequent keys
+                _cg.CGEventSetFlags(ev, int(flags))
                 _cg.CGEventPost(kCGHIDEventTap, ev)
                 _cg.CFRelease(ev)
             if idx == 0:
@@ -283,6 +285,32 @@ class MacInputController:
         time.sleep(0.24)
         return res.returncode == 0
 
+    _MAC_ANSI_KEYCODES: dict[str, tuple[int, int]] = {
+        "a": (0, 0), "b": (11, 0), "c": (8, 0), "d": (2, 0), "e": (14, 0),
+        "f": (3, 0), "g": (5, 0), "h": (4, 0), "i": (34, 0), "j": (38, 0),
+        "k": (40, 0), "l": (37, 0), "m": (46, 0), "n": (45, 0), "o": (31, 0),
+        "p": (35, 0), "q": (12, 0), "r": (15, 0), "s": (1, 0), "t": (17, 0),
+        "u": (32, 0), "v": (9, 0), "w": (13, 0), "x": (7, 0), "y": (16, 0),
+        "z": (6, 0),
+        "0": (29, 0), "1": (18, 0), "2": (19, 0), "3": (20, 0), "4": (21, 0),
+        "5": (23, 0), "6": (22, 0), "7": (26, 0), "8": (28, 0), "9": (25, 0),
+        " ": (49, 0), "\t": (48, 0),
+        "-": (27, 0), "=": (24, 0), "[": (33, 0), "]": (30, 0), "\\": (42, 0),
+        ";": (41, 0), "'": (39, 0), ",": (43, 0), ".": (47, 0), "/": (44, 0),
+        "`": (50, 0),
+        "!": (18, kCGEventFlagMaskShift), "@": (19, kCGEventFlagMaskShift),
+        "#": (20, kCGEventFlagMaskShift), "$": (21, kCGEventFlagMaskShift),
+        "%": (23, kCGEventFlagMaskShift), "^": (22, kCGEventFlagMaskShift),
+        "&": (26, kCGEventFlagMaskShift), "*": (28, kCGEventFlagMaskShift),
+        "(": (25, kCGEventFlagMaskShift), ")": (29, kCGEventFlagMaskShift),
+        "_": (27, kCGEventFlagMaskShift), "+": (24, kCGEventFlagMaskShift),
+        "{": (33, kCGEventFlagMaskShift), "}": (30, kCGEventFlagMaskShift),
+        "|": (42, kCGEventFlagMaskShift), ":": (41, kCGEventFlagMaskShift),
+        '"': (39, kCGEventFlagMaskShift), "<": (43, kCGEventFlagMaskShift),
+        ">": (47, kCGEventFlagMaskShift), "?": (44, kCGEventFlagMaskShift),
+        "~": (50, kCGEventFlagMaskShift),
+    }
+
     def _emit_unicode_char(self, ch: str) -> None:
         raw_u16 = ch.encode("utf-16-le")
         count = max(1, len(raw_u16) // 2)
@@ -290,10 +318,30 @@ class MacInputController:
         for down in (True, False):
             ev = _cg.CGEventCreateKeyboardEvent(None, 0, down)
             if ev:
+                _cg.CGEventSetFlags(ev, 0)
                 _cg.CGEventKeyboardSetUnicodeString(ev, count, buf)
                 _cg.CGEventPost(kCGHIDEventTap, ev)
                 _cg.CFRelease(ev)
             time.sleep(0.002)
+
+    def _emit_ansi_char(self, ch: str) -> None:
+        """Emit real hardware ANSI virtual keycode + Shift flag so xterm.js/Chromium/Electron accept every char."""
+        if "A" <= ch <= "Z":
+            entry = (self._MAC_ANSI_KEYCODES[ch.lower()][0], kCGEventFlagMaskShift)
+        else:
+            entry = self._MAC_ANSI_KEYCODES.get(ch)
+        if entry is None:
+            self._emit_unicode_char(ch)
+            return
+        kc, flags = entry
+        for idx, down in enumerate((True, False)):
+            ev = _cg.CGEventCreateKeyboardEvent(None, int(kc), down)
+            if ev:
+                _cg.CGEventSetFlags(ev, int(flags))
+                _cg.CGEventPost(kCGHIDEventTap, ev)
+                _cg.CFRelease(ev)
+            if idx == 0:
+                time.sleep(0.004)
 
     def _clear_new_line_auto_indent(self) -> None:
         """Reset cursor on a freshly created line back to Column 0 without touching newlines."""
@@ -359,7 +407,7 @@ class MacInputController:
                 self.key_combo(48, 0)
                 time.sleep(0.008)
                 continue
-            self._emit_unicode_char(ch)
+            self._emit_ansi_char(ch)
             time.sleep(0.003)
 
         return {
@@ -462,15 +510,11 @@ class MacInputController:
         }
 
     def type_text_raw(self, line: str) -> None:
-        """Type a single line directly without auto-indent clearing (safe for xterm.js/bash/git)."""
+        """Type a single line directly using real ANSI hardware keycodes (works in xterm.js/bash/git)."""
         clean = (line or "").replace("\r", "").replace("\n", "")
         for ch in clean:
-            if ch == "\t":
-                self.key_combo(48, 0)
-                time.sleep(0.008)
-            else:
-                self._emit_unicode_char(ch)
-                time.sleep(0.0028)
+            self._emit_ansi_char(ch)
+            time.sleep(0.004)
 
     def press_enter(
         self,
@@ -552,7 +596,7 @@ class MacInputController:
         if clear_line:
             # Ctrl+U clears any partial typed text on a shell prompt (never Cmd+A + Backspace!)
             self.key_combo(32, kCGEventFlagMaskControl)
-            time.sleep(0.06)
+            time.sleep(0.10)
 
         executed: list[str] = []
         for cmd in safe_cmds:

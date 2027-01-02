@@ -3249,8 +3249,9 @@ class JarvisAgent:
     @staticmethod
     def _find_run_control(ui: dict[str, Any]) -> dict[str, Any] | None:
         exact_labels = (
-            "run", "run code", "run tests", "verify", "check", "check answer",
-            "check solution", "check task", "evaluate", "validate", "run check",
+            "run", "run code", "run tests", "run check", "run checks",
+            "verify", "verify task", "check", "checks", "check answer",
+            "check solution", "check task", "evaluate", "validate",
             "run validation", "test solution", "grade",
         )
         for ctrl in ui.get("controls") or []:
@@ -3267,7 +3268,8 @@ class JarvisAgent:
             return True
         ctrl_titles = " | ".join((c.get("title") or "").strip().lower() for c in (ui.get("controls") or []))
         has_term_ctrl = any(
-            k in ctrl_titles for k in ("clear terminal", "reset terminal", "open terminal", "restart terminal", "new terminal")
+            k in ctrl_titles
+            for k in ("clear terminal", "reset terminal", "open terminal", "restart terminal", "new terminal", "run checks", "hide task")
         )
         has_xterm_input = any(
             "xterm" in (str(it.get("title") or "") + " " + str(it.get("role_desc") or "")).lower()
@@ -3282,13 +3284,13 @@ class JarvisAgent:
         focused_low = _focus_problem_text(ax_text, 2200).lower()
         strong_phrases = (
             "in the terminal", "using the terminal", "open terminal", "run the command",
-            "execute the command", "using bash", "using linux", "linux command",
+            "execute the command", "using bash", "using linux", "linux command", "linux lab",
             "shell command", "git command", "using git", "git repository", "git repo",
             "initialize a git", "initialise a git", "create a branch", "switch to branch",
             "commit the changes", "stage the file", "staging area", "merge the branch",
-            "git init", "git clone", "git checkout", "git commit", "git status", "git add",
-            "git branch", "git merge", "git rebase", "git stash", "chmod ", "chown ",
-            "mkdir -p", "symlink", "symbolic link",
+            "detached head", "git log", "git init", "git clone", "git checkout", "git commit",
+            "git status", "git add", "git branch", "git merge", "git rebase", "git stash",
+            "chmod ", "chown ", "mkdir -p", "symlink", "symbolic link",
         )
         if any(p in focused_low for p in strong_phrases):
             return True
@@ -3298,33 +3300,92 @@ class JarvisAgent:
 
     @staticmethod
     def _find_terminal_click_point(ui: dict[str, Any]) -> tuple[float, float] | None:
-        """Compute a reliable click point inside the terminal canvas (xterm.js, split lab pane, or native shell)."""
-        for it in ui.get("inputs") or []:
-            meta = (str(it.get("title") or "") + " " + str(it.get("role_desc") or "")).lower()
-            if ("xterm" in meta or "terminal" in meta) and int(it.get("w", 0)) >= 20 and int(it.get("h", 0)) >= 12:
-                return (
-                    float(it["x"]) + min(120.0, float(it["w"]) / 2.0),
-                    float(it["y"]) + min(60.0, float(it["h"]) / 2.0),
-                )
+        """Compute a reliable click point strictly inside the right-side terminal canvas."""
         wb = ui.get("window_bounds") or {}
         wx = int(wb.get("x", 0))
         wy = int(wb.get("y", 0))
         ww = int(wb.get("w", 0))
         wh = int(wb.get("h", 0))
+
+        # Locate upper toolbar floor so we never click Run checks / Hide task / Submit instead of the terminal
+        toolbar_floor = wy + 180
+        right_anchor_x = wx + int(ww * 0.45) if ww >= 800 else wx + int(ww * 0.35)
         for ctrl in ui.get("controls") or []:
             ct = (ctrl.get("title") or "").strip().lower()
-            if ct in ("clear terminal", "reset terminal", "restart terminal", "verify", "check", "check answer", "check solution", "evaluate", "run check") and int(ctrl.get("y", 0)) > 0:
-                tx = int(ctrl["x"]) - 40 if ct in ("verify", "check", "check answer", "check solution", "evaluate", "run check") else int(ctrl["x"]) - 20
-                ty = int(ctrl["y"]) + 110 if int(ctrl["y"]) < wy + wh - 180 else int(ctrl["y"]) - 120
-                if ww >= 600:
-                    tx = max(wx + int(ww * 0.56), min(wx + ww - 80, tx))
-                    ty = max(wy + 160, min(wy + wh - 110, ty))
-                return (float(tx), float(ty))
+            cy = int(ctrl.get("y", 0))
+            ch = int(ctrl.get("h", 0))
+            if ct in ("hide task", "reset", "run checks", "run check", "verify", "check", "clear terminal", "reset terminal", "submit") and wy + 100 <= cy <= wy + 340:
+                toolbar_floor = max(toolbar_floor, cy + ch + 30)
+
+        # Match xterm / "Terminal input" even when the hidden helper textfield is tiny (e.g. 9x16 px!)
+        for it in ui.get("inputs") or []:
+            meta = (str(it.get("title") or "") + " " + str(it.get("role_desc") or "")).lower()
+            if "xterm" in meta or "terminal" in meta:
+                ix, iy = int(it.get("x", 0)), int(it.get("y", 0))
+                iw, ih = int(it.get("w", 0)), int(it.get("h", 0))
+                if iw >= 220 and ih >= 140:
+                    return (float(ix + iw // 2), float(max(toolbar_floor, iy + ih // 2)))
+                if ww >= 800:
+                    # Tiny hidden cursor helper sits at top-left of the live terminal pane (e.g. x=630, y=284)
+                    cx = max(ix + 120, wx + int(ww * 0.62))
+                    cx = min(wx + ww - 120, cx)
+                    cy = max(toolbar_floor + 100, iy + 140, wy + int(wh * 0.50))
+                    cy = min(wy + wh - 110, cy)
+                    return (float(cx), float(cy))
+                return (float(max(wx + 40, ix + 40)), float(max(toolbar_floor, iy + 40)))
+
         if ww >= 800 and wh >= 450:
-            return (float(wx + int(ww * 0.72)), float(wy + int(wh * 0.52)))
+            return (float(max(right_anchor_x + 140, wx + int(ww * 0.64))), float(max(toolbar_floor + 110, wy + int(wh * 0.52))))
         if ww >= 300 and wh >= 250:
             return (float(wx + int(ww * 0.5)), float(wy + int(wh * 0.55)))
         return None
+
+    @staticmethod
+    def _analyze_workspace_layout(ui: dict[str, Any], ax_text: str, lang_hint: str = "") -> dict[str, Any]:
+        """Read screen geometry + AX nodes to determine WHERE (right-hand pane rects + click point) and HOW to solve."""
+        wb = ui.get("window_bounds") or {}
+        wx, wy, ww, wh = int(wb.get("x", 0)), int(wb.get("y", 0)), int(wb.get("w", 0)), int(wb.get("h", 0))
+        is_term = JarvisAgent._is_terminal_lab_ui(ui, ax_text, lang_hint)
+        term_click = JarvisAgent._find_terminal_click_point(ui) if is_term else None
+        toolbar_floor = wy + 180
+        for ctrl in ui.get("controls") or []:
+            ct = (ctrl.get("title") or "").strip().lower()
+            cy, ch = int(ctrl.get("y", 0)), int(ctrl.get("h", 0))
+            if ct in ("hide task", "reset", "run checks", "run check", "verify", "check", "clear terminal", "submit") and wy + 100 <= cy <= wy + 340:
+                toolbar_floor = max(toolbar_floor, cy + ch + 12)
+
+        task_rect: tuple[int, int, int, int] | None = None
+        sol_rect: tuple[int, int, int, int] | None = None
+        if ww >= 850 and wh >= 450:
+            # Find split line separating left Task pane and right Solution (Terminal/Editor) pane
+            split_x = wx + int(ww * 0.34)
+            for it in ui.get("inputs") or []:
+                meta = (str(it.get("title") or "") + " " + str(it.get("role_desc") or "")).lower()
+                if "xterm" in meta or "terminal" in meta:
+                    # Terminal caret starts slightly right of the left edge of the black pane (e.g. 630 - 150 = 480)
+                    cand_split = max(wx + 320, min(wx + int(ww * 0.50), int(it.get("x", 0)) - 155))
+                    split_x = cand_split
+                    break
+            px = wx + 88
+            py = toolbar_floor if toolbar_floor > wy + 180 else wy + 120
+            pw = max(240, split_x - px - 6)
+            ph = max(200, (wy + wh) - py - 24)
+            if pw >= 240 and ph >= 200:
+                task_rect = (px, py, pw, ph)
+            sx = split_x
+            sy = toolbar_floor if toolbar_floor > wy + 180 else wy + 115
+            sw = max(260, (wx + ww) - sx - 8)
+            sh = max(200, (wy + wh) - sy - 30)
+            if sw >= 260 and sh >= 200:
+                sol_rect = (sx, sy, sw, sh)
+        return {
+            "is_terminal": is_term,
+            "click_point": term_click,
+            "task_rect": task_rect,
+            "solution_rect": sol_rect,
+            "run_control": JarvisAgent._find_run_control(ui),
+            "submit_control": JarvisAgent._find_submit_control(ui),
+        }
 
     @staticmethod
     def _find_submit_control(ui: dict[str, Any]) -> dict[str, Any] | None:
@@ -3521,12 +3582,16 @@ class JarvisAgent:
         m = re.search(r"Test Result[\s\S]*", raw, flags=re.IGNORECASE)
         snippet = (m.group(0) if m else raw)[-1400:]
         low = snippet.lower()
-        has_zero = bool(re.search(r"\b0\s*/\s*\d+\s*(?:tests?|test\s*cases?|cases?)?\s*passed\b", low))
+        has_zero = bool(re.search(r"\b0\s*/\s*\d+\s*(?:tests?|test\s*cases?|cases?|checks?|flags?)?\s*(?:passed|complete|verified)\b", low))
         has_fail = any(
             k in low
             for k in (
                 "some failed",
+                "check failed",
+                "checks failed",
                 "failed",
+                "not passed",
+                "incomplete",
                 "traceback",
                 "syntaxerror",
                 "nameerror",
@@ -3548,9 +3613,9 @@ class JarvisAgent:
         if has_zero or has_fail:
             return ("failed", snippet)
 
-        ratios = re.findall(r"\b(\d+)\s*/\s*(\d+)\s*(?:tests?|test\s*cases?|cases?)\s*passed\b", low)
+        ratios = re.findall(r"\b(\d+)\s*/\s*(\d+)\s*(?:tests?|test\s*cases?|cases?|checks?|flags?)\s*(?:passed|complete|verified)\b", low)
         if not ratios:
-            ratios = re.findall(r"\b(?:samples?|hidden)\s*(\d+)\s*/\s*(\d+)\b", low)
+            ratios = re.findall(r"\b(?:samples?|hidden|checks?|flags?)\s*(\d+)\s*/\s*(\d+)\b", low)
         if ratios:
             for g_s, t_s in ratios:
                 if int(t_s) > 0 and int(g_s) < int(t_s):
@@ -3558,9 +3623,9 @@ class JarvisAgent:
             if any(int(t_s) > 0 and int(g_s) == int(t_s) for g_s, t_s in ratios):
                 return ("passed", snippet)
 
-        if any(k in low for k in ("test result accepted", "all tests passed", "all test cases passed", "all test")):
+        if any(k in low for k in ("test result accepted", "all tests passed", "all test cases passed", "all checks passed", "checks passed", "all flags captured", "all test")):
             return ("passed", snippet)
-        if any(k in low for k in ("running...", "judging", "evaluating", "submitting", "running tests")):
+        if any(k in low for k in ("running...", "checking...", "judging", "evaluating", "submitting", "running tests", "running checks")):
             return ("running", snippet)
         return ("unknown", snippet)
 
@@ -3803,29 +3868,13 @@ class JarvisAgent:
                     break
 
         # Case 1.5: Interactive Linux / Git / Bash Terminal Lab (type one command + press Enter after each!)
-        if self._is_terminal_lab_ui(ui, ax_text, lang_hint) or any(
+        layout = self._analyze_workspace_layout(ui, ax_text, lang_hint)
+        if layout["is_terminal"] or any(
             k in q_low for k in ("linux question", "git question", "terminal command", "bash command", "shell command")
         ):
-            term_click = self._find_terminal_click_point(ui)
-            t_problem_crop = problem_crop
-            t_pane_crop = None
-            if wb and int(wb.get("w", 0)) >= 850:
-                wx, wy, ww, wh = int(wb["x"]), int(wb["y"]), int(wb["w"]), int(wb["h"])
-                split_x = int(term_click[0] - 120) if term_click else (wx + int(ww * 0.48))
-                split_x = max(wx + 320, min(wx + int(ww * 0.60), split_x))
-                if not t_problem_crop:
-                    px = wx + 88
-                    py = wy + 120
-                    pw = split_x - px - 6
-                    ph = wh - 130
-                    if pw >= 240 and ph >= 200:
-                        t_problem_crop = (px, py, pw, ph)
-                tx_c = split_x
-                tw_c = (wx + ww) - tx_c - 8
-                ty_c = wy + 110
-                th_c = wh - 120
-                if tw_c >= 240 and th_c >= 180:
-                    t_pane_crop = (tx_c, ty_c, tw_c, th_c)
+            term_click = layout["click_point"]
+            t_problem_crop = layout["task_rect"] or problem_crop
+            t_pane_crop = layout["solution_rect"]
 
             term_initial_ocr = (
                 await asyncio.to_thread(self.vision.capture_region_ocr, t_pane_crop)
@@ -3852,7 +3901,7 @@ class JarvisAgent:
                 target_app,
                 term_click,
                 0.42,
-                True,
+                False,
                 True,
             )
             if not exec_res.get("ok"):
@@ -3875,7 +3924,9 @@ class JarvisAgent:
                     else ""
                 )
                 combined_out = f"{post_ui.get('text', '')}\n{post_ocr}"
-                has_err, err_snip = detect_terminal_errors(combined_out)
+                # Scan ONLY the right-hand terminal pane OCR when available so task instructions never false-trigger repairs
+                error_scan_text = post_ocr if (t_pane_crop and post_ocr.strip()) else combined_out
+                has_err, err_snip = detect_terminal_errors(error_scan_text)
                 last_term_out = combined_out
                 if not has_err or err_snip in term_initial_ocr:
                     break

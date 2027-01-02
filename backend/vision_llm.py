@@ -137,6 +137,8 @@ def clean_terminal_commands(raw: str) -> list[str]:
             s = s[1:-1].strip()
         if not s or (s.startswith("#") and not s.startswith("#!")):
             continue
+        if re.fullmatch(r"git\s+checkout\s+detached\s+head", s, re.IGNORECASE):
+            continue
         cmds.append(s)
     return cmds[:24]
 
@@ -156,7 +158,7 @@ _TERMINAL_ERROR_PATTERNS = (
     r"\bfatal:\s+[^\n]+",
     r"\berror:\s*(?:pathspec|failed to|could not|unknown switch|unknown option|did not match|src refspec|your local changes|invalid|not possible)[^\n]*",
     r"\b(?:mkdir|rmdir|cp|mv|rm|cat|grep|find|chmod|chown|tar|ln|touch|head|tail|sed|awk):[^\n]*(?:cannot|no such|permission denied|missing operand|invalid option|unrecognized option|not a directory|is a directory|omitting directory|file exists)",
-    r"\b(?:not a git repository|author identity unknown|please tell me who you are|nothing to commit|merge conflict|automatic merge failed|unknown revision|bad revision|ambiguous argument|syntax error near unexpected token|unmatched quote|unexpected eof)\b",
+    r"\b(?:not a git repository|author identity unknown|please tell me who you are|nothing to commit(?!,\s*working tree clean)|merge conflict|automatic merge failed|unknown revision|bad revision|ambiguous argument|syntax error near unexpected token|unmatched quote|unexpected eof)\b",
     r"\bcommand not found\b",
 )
 
@@ -177,15 +179,23 @@ def detect_terminal_errors(output_text: str) -> tuple[bool, str]:
 
 
 def _focus_problem_text(text: str, limit: int = 3800) -> str:
-    """Trim navigation sidebars, inactive question pills, and trailing right-pane editor text."""
+    """Trim navigation sidebars, inactive question pills, and trailing right-pane editor/terminal text."""
     raw = (text or "").strip()
     if not raw:
         return ""
-    m = re.search(r"(?:^|\n)\s*(?:QUESTION\s+\d+(?:\s+OF\s+\d+)?|Problem Statement)\b", raw, flags=re.IGNORECASE)
-    if m and (len(raw) - m.start()) >= 160:
+    m = re.search(
+        r"(?:^|\n)\s*(?:QUESTION\s+\d+(?:\s+OF\s+\d+)?|Question\s+Statement|Problem\s+Statement|Problem\s+Description|Lab\s+Task|TASK)\b",
+        raw,
+        flags=re.IGNORECASE,
+    )
+    if m and (len(raw) - m.start()) >= 100:
         raw = raw[m.start():].strip()
-    # Trim trailing split-panel chrome / right-hand editor & old Test Result blocks
-    end_m = re.search(r"\n\s*(?:Resize the problem panel|Editor content)\b", raw, flags=re.IGNORECASE)
+    # Trim trailing split-panel chrome / right-hand editor, terminal prompt & LMS footer blocks
+    end_m = re.search(
+        r"\n\s*(?:Resize the problem panel|Editor content|Terminal input|Machine ready|Activity in this tab)\b",
+        raw,
+        flags=re.IGNORECASE,
+    )
     if end_m and end_m.start() >= 40:
         raw = raw[:end_m.start()].strip()
     return raw[:limit]
@@ -792,11 +802,17 @@ class VisionAssistant:
                 "STRICT OUTPUT RULES:\n"
                 "1. Output ONLY raw executable command(s), ONE complete command per line.\n"
                 "2. ZERO markdown fences (```), ZERO `$ ` / `user@host$` prompts, ZERO numbering (`1.`), ZERO comments (`#`), ZERO explanations.\n"
-                "3. NEVER use interactive editors/pagers (vim, nano, less, more, top).\n"
-                "4. For Git: use `git init -b main` (never `-m` on `git init`), `git add <file>`, `git commit -m \"msg\"`, and `git checkout -b <branch>` to create and switch branches.\n"
-                "5. Read exact filenames, paths, permissions, branch names, tags, remotes, and commit messages verbatim from the task.\n"
-                "6. Only perform the steps explicitly asked for in the task — do NOT push or invent extra branches/steps not asked.\n"
-                "7. NEVER output sudo, rm -rf /, ssh, or destructive system commands."
+                "3. NEVER use interactive editors/pagers (vim, nano, less, more, top) and NEVER leave literal placeholders like `<commit-SHA>` or `<hash>`.\n"
+                "4. If the task says a project folder already exists (e.g. `portfolio-site`), `cd` into it FIRST before running `git init` or editing files.\n"
+                "5. Use `>>` when adding/appending a line to an existing file that already exists (or check exact phrasing). If a task asks to verify contents after checkout, run `cat <file>`.\n"
+                "6. For Git: use `git init` (or `git init -b main` if asked for `main`), `git config user.name \"Student\"`, `git config user.email \"student@example.com\"`, `git add <file>`, `git commit -m \"msg\"`, and `git checkout -b <branch>`.\n"
+                "7. CRITICAL: If the task asks to checkout an earlier commit's SHA (e.g. `Initial commit`), NEVER guess a SHA, NEVER write `<commit-SHA>`, and NEVER write `git checkout detached HEAD`! Use:\n"
+                "   `git log --oneline`\n"
+                "   `git checkout $(git log --grep=\"Initial commit\" --format=\"%H\" -n 1)`\n"
+                "   `git status` (to confirm detached HEAD)\n"
+                "8. Read exact filenames, paths, permissions, branch names, tags, remotes, and commit messages verbatim from the task.\n"
+                "9. Only perform the steps explicitly asked for in the task — do NOT push or invent extra branches/steps not asked.\n"
+                "10. NEVER output sudo, rm -rf /, ssh, or destructive system commands."
             )
         else:
             sys_instruction = (

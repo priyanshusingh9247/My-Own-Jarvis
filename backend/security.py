@@ -595,15 +595,64 @@ def _split_shell_segments(cmd: str) -> list[str]:
     return segs
 
 
-def validate_ui_terminal_command(raw_line: str) -> tuple[bool, str]:
+_PLACEHOLDER_TOKEN_RE = re.compile(r"<(?:commit[-_ ]?sha|sha|hash|commit[-_ ]?hash|branch[-_ ]?name|your[-_ ]?(?:name|email|username|repo|url|file|path|branch))>", re.IGNORECASE)
+
+
+def _extract_command_substitutions(cmd: str) -> list[str]:
+    """Extract inner command strings inside $(...) and unescaped backticks `...`."""
+    subs: list[str] = []
+    i = 0
+    n = len(cmd)
+    in_sq = False
+    while i < n:
+        ch = cmd[i]
+        if ch == "\\" and not in_sq and i + 1 < n:
+            i += 2
+            continue
+        if ch == "'":
+            in_sq = not in_sq
+            i += 1
+            continue
+        if not in_sq and ch == "$" and i + 1 < n and cmd[i + 1] == "(":
+            depth = 1
+            j = i + 2
+            while j < n and depth > 0:
+                if cmd[j] == "(" and cmd[j - 1] == "$":
+                    depth += 1
+                elif cmd[j] == ")":
+                    depth -= 1
+                j += 1
+            if depth == 0:
+                inner = cmd[i + 2 : j - 1].strip()
+                if inner:
+                    subs.append(inner)
+                i = j
+                continue
+        if not in_sq and ch == "`":
+            j = cmd.find("`", i + 1)
+            if j > i + 1:
+                inner = cmd[i + 1 : j].strip()
+                if inner:
+                    subs.append(inner)
+                i = j + 1
+                continue
+        i += 1
+    return subs
+
+
+def validate_ui_terminal_command(raw_line: str, _depth: int = 0) -> tuple[bool, str]:
     """Validate a single Linux/Git command before typing & executing it inside an in-app lab terminal."""
     cmd = (raw_line or "").strip()
     if not cmd:
         return False, "Empty command"
+    if _depth > 3:
+        return False, "Nested command substitution too deep"
     if len(cmd) > 500:
         return False, "Terminal command exceeds 500 character limit"
     if any(c in cmd for c in ("\x00", "\r", "\n", "\x1b")):
         return False, "Control/escape characters disallowed in terminal command"
+    if _PLACEHOLDER_TOKEN_RE.search(cmd):
+        return False, "Unresolved placeholder token (e.g. <commit-SHA>) blocked"
     low_all = cmd.lower()
     for pat, msg in _UI_TERMINAL_HARD_DENY_PATTERNS:
         if pat.search(cmd):
@@ -612,8 +661,15 @@ def validate_ui_terminal_command(raw_line: str) -> tuple[bool, str]:
         if tok in low_all:
             return False, f"Access to protected path/secret '{tok}' is disallowed"
 
-    # Allow bare variable assignment like FOO=bar or NAME="Priyanshu"
-    segments = _split_shell_segments(cmd)
+    # Recursively validate any command substitutions $(...) or `...`
+    for inner_sub in _extract_command_substitutions(cmd):
+        ok_sub, reason_sub = validate_ui_terminal_command(inner_sub, _depth + 1)
+        if not ok_sub:
+            return False, f"Blocked command substitution: {reason_sub}"
+
+    # Strip validated $(...) bodies before top-level segment splitting so pipes inside $(git log | awk ...) stay intact
+    sanitized_for_split = re.sub(r"\$\([^()]*\)", "SUB_OK", cmd)
+    segments = _split_shell_segments(sanitized_for_split)
     if not segments:
         return False, "Empty command"
     for seg in segments:
