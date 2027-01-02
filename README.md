@@ -261,7 +261,7 @@ All local API and WebSocket routes bind to `127.0.0.1:8765` and require `X-Jarvi
 
 | Area | Representative Endpoints |
 | --- | --- |
-| **Core & HUD** | `GET /api/health`, `POST /api/chat`, `POST /api/stop`, `POST /api/hud`, `WS /ws` |
+| **Core & HUD** | `GET /api/health`, `POST /api/chat`, `POST /api/stop`, `POST /api/hud`, `POST /api/model/select`, `WS /ws` |
 | **Devices & Voice** | `POST /api/mic`, `POST /api/camera`, `POST /api/language`, `POST /api/voice/persona`, `POST /api/speech/style`, `POST /api/ml/voice/*` |
 | **Holodesk & ML** | `GET/POST /api/ml/gesture/*`, `GET/POST /api/ml/sigil/*`, `POST /api/gesture`, `POST /api/evals` |
 | **Screen & Apps** | `GET /api/apps/context`, `GET /api/apps/inspect_ui`, `GET /api/accessibility`, `POST /api/vision/frame` |
@@ -279,6 +279,8 @@ J.A.R.V.I.S. is built with defense-in-depth defaults. See [SECURITY.md](SECURITY
 - **Strict browser headers**: CSP with SHA-256 importmap hash, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, `Cross-Origin-Resource-Policy: same-origin`
 - **Hardened Electron**: `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true`, `webSecurity: true`, `webviewTag: false`, `navigateOnDragDrop: false`
 - **Anti-CSRF / CSWSH**, path traversal & symlink escape prevention, SSRF checks (`validate_public_fetch_url`), command/URL/mailto allowlisting
+- **Adaptive 3B ↔ 7B Brain Routing**: Runs fast **`qwen2.5:3b`** by default and automatically switches heavy coding/debugging/math turns to **`qwen2.5:7b`** (if installed, `2m` idle unload; skipped in `eco` mode) — toggle via `"smart mode"`, `"fast mode"`, `"auto brain"`, or `POST /api/model/select`
+- **Prompt-Injection Defense, Rate Limiting & Privacy Controls**: Untrusted clipboard/app text is stripped of zero-width/bidi spoofing characters and wrapped in `<untrusted_data>` delimiters; expensive POST routes are rate-limited; say `"forget about <topic>"` or `"clear chat"` anytime
 - **Code Execution Isolation**: Python AST restrictions plus ephemeral `--network none`, `--read-only`, `--cap-drop ALL`, UID `65534` Docker containers
 - **Private local data** (`data/`, `jarvis_config.json`, `*.db*`, `*.log`, `timers.json`, `.env*`, biometrics, keys) excluded via `.gitignore` and locked to `0700`/`0600`
 

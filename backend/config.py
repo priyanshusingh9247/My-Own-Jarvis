@@ -26,6 +26,7 @@ class JarvisSettings:
     tts_speed: float = 1.05
     macos_fallback_voice: str = "Daniel"
     performance_mode: str = "balanced"  # "balanced" | "eco" (low-RAM mode for 8 GB laptops)
+    model_routing: str = "auto"  # "auto" (3b fast / 7b heavy coding) | "fast" | "smart"
     clap_enabled: bool = True
     wake_word_enabled: bool = True
     mic_enabled: bool = True
@@ -79,6 +80,8 @@ def load_settings() -> JarvisSettings:
         defaults.performance_mode = "balanced"
     if defaults.performance_mode not in ("balanced", "eco"):
         defaults.performance_mode = "balanced"
+    if defaults.model_routing not in ("auto", "fast", "smart"):
+        defaults.model_routing = "auto"
     apply_eco_defaults(defaults)
     if defaults.hud_theme not in {"cyan", "cyber", "wildhouse", "canyon", "northfall", "emerald"}:
         defaults.hud_theme = "cyan"

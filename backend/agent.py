@@ -29,7 +29,12 @@ from backend.life_os import LifeOSEngine
 from backend.mac_input import MacInputController, kCGEventFlagMaskCommand, kCGEventFlagMaskShift
 from backend.memory import HybridMemoryEngine
 from backend.productivity import ProductivityEngine, format_duration_hms, parse_duration_seconds, safe_eval_math
-from backend.security import validate_external_url, validate_mailto_fields, validate_terminal_command
+from backend.security import (
+    sanitize_untrusted_context,
+    validate_external_url,
+    validate_mailto_fields,
+    validate_terminal_command,
+)
 from backend.telemetry import _active_app, collect_telemetry, get_target_external_app, is_self_app
 from backend.vision_llm import VisionAssistant, _focus_problem_text, ensure_ollama_running
 
@@ -741,7 +746,7 @@ class JarvisAgent:
         self.companion = companion or CompanionEngine(self.settings, self.memory, self.app_context, self.earth)
         self.life_os = life_os or LifeOSEngine()
         self.mac = MacInputController()
-        self._model_cache: dict[str, Any] = {"ts": 0.0, "model": settings.ollama_model}
+        self._model_cache: dict[str, Any] = {"ts": 0.0, "model": settings.ollama_model, "installed": []}
         self._ollama_ready_ts: float = 0.0
         self._http_client: httpx.AsyncClient | None = None
         self.history: list[dict[str, Any]] = []
@@ -764,31 +769,83 @@ class JarvisAgent:
             )
         return self._http_client
 
+    async def list_installed_models(self, force: bool = False) -> list[str]:
+        """Return locally installed Ollama model tags (cached 60s)."""
+        now = time.monotonic()
+        if not force and (now - self._model_cache["ts"]) < 60.0 and self._model_cache.get("installed"):
+            return list(self._model_cache["installed"])
+        models: list[str] = []
+        try:
+            resp = await self._get_http().get(f"{self.settings.ollama_host}/api/tags", timeout=2.5)
+            if resp.status_code == 200:
+                models = [m.get("name", "") for m in resp.json().get("models", []) if m.get("name")]
+                self._ollama_ready_ts = now
+        except Exception:
+            pass
+        if models:
+            self._model_cache["installed"] = models
+        return list(self._model_cache.get("installed") or [])
+
     async def resolve_model(self) -> str:
         """Return configured model if available in Ollama, else best installed tag (cached 60s)."""
         now = time.monotonic()
         if (now - self._model_cache["ts"]) < 60.0 and self._model_cache["model"]:
             return str(self._model_cache["model"])
         chosen = self.settings.ollama_model
-        try:
-            resp = await self._get_http().get(f"{self.settings.ollama_host}/api/tags", timeout=2.5)
-            if resp.status_code == 200:
-                models = [m.get("name", "") for m in resp.json().get("models", []) if m.get("name")]
-                if self.settings.ollama_model in models:
-                    chosen = self.settings.ollama_model
+        models = await self.list_installed_models(force=True)
+        if models:
+            if self.settings.ollama_model in models:
+                chosen = self.settings.ollama_model
+            else:
+                for preferred in ("qwen2.5:3b", "qwen2.5:7b", "qwen3.5:2b", "qwen3.5:4b", "llama3.2:3b"):
+                    if preferred in models:
+                        chosen = preferred
+                        break
                 else:
-                    for preferred in ("qwen2.5:3b", "qwen2.5:7b", "qwen3.5:2b", "qwen3.5:4b", "llama3.2:3b"):
-                        if preferred in models:
-                            chosen = preferred
-                            break
-                    else:
-                        if models:
-                            chosen = models[0]
-                self._ollama_ready_ts = now
-        except Exception:
-            pass
-        self._model_cache = {"ts": now, "model": chosen}
+                    chosen = models[0]
+        self._model_cache = {"ts": now, "model": chosen, "installed": models}
         return chosen
+
+    @staticmethod
+    def _is_heavy_reasoning_prompt(user_text: str) -> bool:
+        """Detect complex coding, debugging, math, SQL, or architecture prompts suited for a larger local model."""
+        low = (user_text or "").lower()
+        if len(low) >= 220 or "```" in (user_text or ""):
+            return True
+        heavy_kws = (
+            "algorithm", "dynamic programming", "time complexity", "space complexity", "big o",
+            "debug", "stack trace", "traceback", "refactor", "architecture", "system design",
+            "prove ", "proof ", "derive ", "derivative", "integral", "matrix", "eigen",
+            "binary tree", "linked list", "graph", "dijkstra", "backtracking", "recursion",
+            "sql query", "regex", "typescript", "python code", "write a function", "implement ",
+            "optimize", "race condition", "deadlock", "security audit", "vulnerability",
+            "fix my clipboard", "explain clipboard", "explain my clipboard", "compare ",
+        )
+        return any(k in low for k in heavy_kws)
+
+    async def select_model_for_turn(self, user_text: str) -> tuple[str, str]:
+        """Choose (model_tag, keep_alive) balancing speed/RAM (3B) vs deep reasoning (7B)."""
+        base_model = await self.resolve_model()
+        base_keep = self.settings.ollama_keep_alive()
+        if getattr(self.settings, "performance_mode", "balanced") == "eco":
+            return (base_model, "2m")
+
+        routing = getattr(self.settings, "model_routing", "auto")
+        if routing == "fast":
+            return (base_model, base_keep)
+
+        installed = await self.list_installed_models()
+        smart_model = next(
+            (cand for cand in ("qwen2.5-coder:7b", "qwen2.5:7b", "qwen3:8b", "llama3.1:8b") if cand in installed),
+            "",
+        )
+        if not smart_model or smart_model == base_model:
+            return (base_model, base_keep)
+
+        if routing == "smart" or (routing == "auto" and self._is_heavy_reasoning_prompt(user_text)):
+            # Evict heavy 7B model after 2 minutes idle to keep 16 GB unified memory crisp
+            return (smart_model, "2m")
+        return (base_model, base_keep)
 
     async def fast_path(self, text: str, _in_chain: bool = False) -> dict[str, Any] | None:
         """Deterministic low-latency handler for direct HUD, Holodesk, compound browser/YouTube, and STT commands."""
@@ -1760,6 +1817,47 @@ class JarvisAgent:
             res = await self._run_productivity_routine("wind_down")
             return {"reply": res["reply"], "tools": ["productivity_action"], "action": "routine:wind_down"}
 
+        # Adaptive Model Routing Controls (auto 3B/7B, fast 3B, smart 7B)
+        if re.search(r"\b(?:smart\s+mode|brain\s+mode|smart\s+model|use\s+7b|use\s+smart\s+model)\b", cleaned):
+            self.settings.model_routing = "smart"
+            save_settings(self.settings)
+            installed = await self.list_installed_models()
+            sm = next((c for c in ("qwen2.5-coder:7b", "qwen2.5:7b") if c in installed), self.settings.ollama_model)
+            return {"reply": f"Smart reasoning mode enabled, sir — preferring {sm} with 2-minute idle unload.", "action": "model_routing:smart"}
+        if re.search(r"\b(?:fast\s+mode|speed\s+mode|fast\s+model|use\s+3b|use\s+fast\s+model)\b", cleaned):
+            self.settings.model_routing = "fast"
+            save_settings(self.settings)
+            return {"reply": f"Fast mode enabled, sir — pinned to {self.settings.ollama_model} for instant replies.", "action": "model_routing:fast"}
+        if re.search(r"\b(?:auto\s+brain|auto\s+model|auto\s+routing|adaptive\s+model)\b", cleaned):
+            self.settings.model_routing = "auto"
+            save_settings(self.settings)
+            return {"reply": "Adaptive brain routing enabled, sir — 3B for quick commands, 7B automatically for hard coding and reasoning.", "action": "model_routing:auto"}
+        if re.search(r"\b(?:which\s+model|what\s+model|active\s+model|current\s+model|kaunsa\s+model)\b", cleaned):
+            installed = await self.list_installed_models()
+            base_m = await self.resolve_model()
+            return {
+                "reply": f"Default model is {base_m} with {self.settings.model_routing} routing ({self.settings.performance_mode} profile). Installed: {', '.join(installed[:5]) or base_m}.",
+                "action": "model_routing:status",
+            }
+
+        # Privacy Controls: Clear conversation history & Forget episodic memory entries
+        if re.search(r"\b(?:clear\s+(?:chat|conversation|history)|reset\s+(?:chat|conversation)|fresh\s+chat)\b", cleaned):
+            self.history.clear()
+            return {"reply": "Conversation buffer cleared, sir. Starting fresh — your long-term memories remain intact.", "action": "privacy:clear_chat"}
+
+        m_forget = re.match(r"^(?:forget\s+(?:about|that|everything\s+about)|bhool\s+jao)\s+(.+?)[\s?.!]*$", text.strip(), re.IGNORECASE)
+        if m_forget:
+            topic = m_forget.group(1).strip()
+            mem = await self.memory.search(topic, top_k=5, scope="episodes")
+            hits = [r for r in mem.get("results", []) if r.get("score", 0.0) >= 1.0 and r.get("id") is not None]
+            removed = 0
+            for h in hits:
+                if self.memory.delete_episode(int(h["id"])):
+                    removed += 1
+            if removed:
+                return {"reply": f"Done, sir — erased {removed} saved memor{'y' if removed == 1 else 'ies'} matching '{topic}'.", "action": "privacy:forget"}
+            return {"reply": f"I didn't find any saved memories matching '{topic}', sir.", "action": "privacy:forget_none"}
+
         # Quick Real-Life Memory Controls
         m_rem_fact = re.match(r"^(?:remember\s+that|remember\s+this|yaad\s+rakhna)\s+(.+)$", text.strip(), re.IGNORECASE)
         if m_rem_fact:
@@ -1990,11 +2088,13 @@ class JarvisAgent:
                 snap = await self.app_context.get_snapshot_async(scope="all", explicit=False)
                 formatted_apps = self.app_context.format_for_llm(snap, max_chars=750)
                 if formatted_apps:
-                    apps_block = f"\n\n[Live Connected Apps Context:\n{formatted_apps}]"
+                    safe_apps = sanitize_untrusted_context(formatted_apps, source="apps_context", max_chars=800)
+                    apps_block = f"\n\n{safe_apps}"
             elif self.app_context._last_snapshot:
                 formatted_apps = self.app_context.format_for_llm(self.app_context._last_snapshot, max_chars=360)
                 if formatted_apps:
-                    apps_block = f"\n\n[Cached Apps Summary:\n{formatted_apps}]"
+                    safe_apps = sanitize_untrusted_context(formatted_apps, source="apps_summary", max_chars=400)
+                    apps_block = f"\n\n{safe_apps}"
         except Exception:
             pass
 
@@ -2002,7 +2102,8 @@ class JarvisAgent:
         if "clipboard" in user_text.lower():
             clip_txt = self.productivity.read_clipboard()
             if clip_txt:
-                clip_block = f"\n\n[Active Clipboard Text:\n{clip_txt[:1500]}]"
+                safe_clip = sanitize_untrusted_context(clip_txt, source="clipboard", max_chars=1500)
+                clip_block = f"\n\n{safe_clip}"
 
         timers = self.productivity.list_timers()
         timer_block = ""
@@ -2051,7 +2152,7 @@ class JarvisAgent:
         if (time.monotonic() - self._ollama_ready_ts) > 45.0:
             if await ensure_ollama_running(self.settings.ollama_host):
                 self._ollama_ready_ts = time.monotonic()
-        model = await self.resolve_model()
+        model, keep_alive = await self.select_model_for_turn(user_text)
         use_tools = self._needs_tools(user_text)
         messages = await self._build_messages(user_text, compact=not use_tools)
         n_pred = 300 if getattr(self.settings, "speech_style", "natural") == "detailed" else 120
@@ -2066,7 +2167,7 @@ class JarvisAgent:
                     "model": model,
                     "messages": messages,
                     "stream": False,
-                    "keep_alive": self.settings.ollama_keep_alive(),
+                    "keep_alive": keep_alive,
                     "options": {"temperature": 0.2, "num_predict": n_pred, "num_ctx": 2048},
                 }
                 if use_tools:
@@ -2140,7 +2241,7 @@ class JarvisAgent:
             if (time.monotonic() - self._ollama_ready_ts) > 45.0:
                 if await ensure_ollama_running(self.settings.ollama_host):
                     self._ollama_ready_ts = time.monotonic()
-            model = await self.resolve_model()
+            model, keep_alive = await self.select_model_for_turn(user_text)
             use_tools = self._needs_tools(user_text)
             messages = await self._build_messages(user_text, compact=not use_tools)
             n_pred = 300 if getattr(self.settings, "speech_style", "natural") == "detailed" else 120
@@ -2159,7 +2260,7 @@ class JarvisAgent:
                         "model": model,
                         "messages": messages,
                         "stream": True,
-                        "keep_alive": self.settings.ollama_keep_alive(),
+                        "keep_alive": keep_alive,
                         "options": {"temperature": 0.2, "num_predict": n_pred, "num_ctx": 2048},
                     }
                     if use_tools:

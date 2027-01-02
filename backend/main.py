@@ -47,6 +47,7 @@ from backend.mac_input import MacInputController
 from backend.memory import HybridMemoryEngine
 from backend.productivity import ProductivityEngine, parse_duration_seconds
 from backend.security import (
+    SlidingWindowRateLimiter,
     extract_session_token,
     get_or_create_session_token,
     get_security_headers,
@@ -64,6 +65,12 @@ _clients: set[WebSocket] = set()
 _settings = load_settings()
 _agent: JarvisAgent | None = None
 _audio: AudioEngine | None = None
+_rate_limiter = SlidingWindowRateLimiter()
+_RATE_LIMITS: dict[str, tuple[int, float]] = {
+    "/api/chat": (90, 60.0),
+    "/api/docker/sandbox/test": (30, 60.0),
+    "/api/memory/index": (20, 60.0),
+}
 _mac = MacInputController()
 _memory = HybridMemoryEngine(ollama_host=_settings.ollama_host)
 _vision = VisionAssistant(ollama_host=_settings.ollama_host, text_model=_settings.ollama_model)
@@ -375,6 +382,14 @@ async def security_gate_middleware(request: Request, call_next: Any):
         tok = extract_session_token(request.headers, request.cookies)
         if not verify_session_token(tok):
             return _apply_security_headers(JSONResponse({"detail": "Unauthorized"}, status_code=401))
+        lim = _RATE_LIMITS.get(path)
+        if lim is not None and request.method == "POST":
+            client_key = f"{request.client.host if request.client else 'local'}:{path}"
+            allowed, retry_after = _rate_limiter.allow(client_key, lim[0], lim[1])
+            if not allowed:
+                resp_429 = JSONResponse({"detail": "Rate limit exceeded; slow down briefly."}, status_code=429)
+                resp_429.headers["Retry-After"] = str(retry_after)
+                return _apply_security_headers(resp_429)
 
     resp = await call_next(request)
     return _apply_security_headers(resp)
@@ -563,6 +578,8 @@ async def health(request: Request) -> JSONResponse:
             "status": "ok",
             "platform": sys.platform,
             "performance_mode": _settings.performance_mode,
+            "model_routing": _settings.model_routing,
+            "installed_models": await _agent.list_installed_models() if _agent else [],
             "mode": _current_mode,
             "model": await _agent.resolve_model() if _agent else _settings.ollama_model,
             "mic_enabled": _audio.is_mic_enabled() if _audio else False,
@@ -944,6 +961,19 @@ async def speech_style_endpoint(req: SpeechStyleRequest) -> JSONResponse:
     save_settings(_settings)
     await broadcast({"type": "status", "speech_style": style})
     return JSONResponse({"ok": True, "speech_style": style})
+
+
+class ModelRoutingRequest(BaseModel):
+    mode: Literal["auto", "fast", "smart"]
+
+
+@app.post("/api/model/select")
+async def model_select_endpoint(req: ModelRoutingRequest) -> JSONResponse:
+    _settings.model_routing = req.mode
+    save_settings(_settings)
+    installed = await _agent.list_installed_models() if _agent else []
+    await broadcast({"type": "status", "model_routing": req.mode})
+    return JSONResponse({"ok": True, "model_routing": req.mode, "installed_models": installed})
 
 
 @app.post("/api/gesture")
