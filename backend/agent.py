@@ -34,9 +34,15 @@ from backend.security import (
     validate_external_url,
     validate_mailto_fields,
     validate_terminal_command,
+    validate_ui_terminal_command,
 )
 from backend.telemetry import _active_app, collect_telemetry, get_target_external_app, is_self_app
-from backend.vision_llm import VisionAssistant, _focus_problem_text, ensure_ollama_running
+from backend.vision_llm import (
+    VisionAssistant,
+    _focus_problem_text,
+    detect_terminal_errors,
+    ensure_ollama_running,
+)
 
 HUDCallback = Callable[[dict[str, Any]], Awaitable[None]]
 
@@ -602,9 +608,13 @@ def detect_solve_write_intent(cleaned: str) -> tuple[bool, bool]:
             cleaned,
         )
     )
+    has_term_exec = bool(
+        re.search(r"\b(run|execute|exsecute|perform|chalao|chala)\b", cleaned)
+        and re.search(r"\b(linux|git|bash|shell|terminal|command|commands|cmd|cli)\b", cleaned)
+    )
     has_target_noun = bool(
         re.search(
-            r"\b(problem|question|coding|code|solution|answer|homework|quiz|exam|test|sawal|script|program|screen|error|fail|failed)\b",
+            r"\b(problem|question|coding|code|solution|answer|homework|quiz|exam|test|sawal|script|program|screen|error|fail|failed|linux|git|bash|shell|terminal|command|commands|cmd|cli)\b",
             cleaned,
         )
     )
@@ -624,7 +634,7 @@ def detect_solve_write_intent(cleaned: str) -> tuple[bool, bool]:
     if is_blocked:
         return (False, False)
 
-    if any(p in cleaned for p in exact_hits) or (has_solve_verb and has_target_noun) or has_pronoun_solve:
+    if any(p in cleaned for p in exact_hits) or (has_solve_verb and has_target_noun) or has_term_exec or has_pronoun_solve:
         dashboard_only = any(
             k in cleaned for k in ("only tell", "explain", "sirf batao", "sirf padho", "just read", "dashboard")
         )
@@ -1165,6 +1175,18 @@ class JarvisAgent:
 
         if detect_submit_finish_intent(cleaned):
             return await self._finish_and_confirm_active_app(text)
+
+        if re.fullmatch(
+            r"(?:(?:please|bro|jarvis|ab|now)\s+)*(?:press\s+enter|hit\s+enter|press\s+return|enter\s+dabao|enter\s+maro|enter\s+press\s+karo|execute\s+it|run\s+it\s+now)(?:\s+(?:please|bro|jarvis|sir|now))*",
+            cleaned,
+        ):
+            target = _active_app()
+            if is_self_app(target):
+                target = get_target_external_app()
+            pr = await asyncio.to_thread(self.mac.press_enter, target, None)
+            if pr.get("ok"):
+                return {"reply": f"Pressed Enter in {pr.get('target_app') or target or 'the active window'}, sir.", "action": "press_enter"}
+            return {"reply": pr.get("error") or "Enable Accessibility access to press Enter, sir.", "action": "press_enter"}
 
         if any(
             p in cleaned
@@ -3226,10 +3248,82 @@ class JarvisAgent:
 
     @staticmethod
     def _find_run_control(ui: dict[str, Any]) -> dict[str, Any] | None:
+        exact_labels = (
+            "run", "run code", "run tests", "verify", "check", "check answer",
+            "check solution", "check task", "evaluate", "validate", "run check",
+            "run validation", "test solution", "grade",
+        )
         for ctrl in ui.get("controls") or []:
             t = (ctrl.get("title") or "").strip().lower()
-            if t in ("run", "run code", "run tests") and int(ctrl.get("w", 0)) >= 20:
+            if t in exact_labels and int(ctrl.get("w", 0)) >= 20:
                 return ctrl
+        return None
+
+    @staticmethod
+    def _is_terminal_lab_ui(ui: dict[str, Any], ax_text: str, lang_hint: str = "") -> bool:
+        """Detect Linux/Git/Bash hands-on terminal questions (xterm.js, CLI labs, shell sandboxes)."""
+        lh = (lang_hint or "").lower()
+        if any(k in lh for k in ("bash", "shell", "linux", "git", "terminal", "zsh", "cli")):
+            return True
+        ctrl_titles = " | ".join((c.get("title") or "").strip().lower() for c in (ui.get("controls") or []))
+        has_term_ctrl = any(
+            k in ctrl_titles for k in ("clear terminal", "reset terminal", "open terminal", "restart terminal", "new terminal")
+        )
+        has_xterm_input = any(
+            "xterm" in (str(it.get("title") or "") + " " + str(it.get("role_desc") or "")).lower()
+            or "terminal" in (str(it.get("title") or "") + " " + str(it.get("role_desc") or "")).lower()
+            for it in (ui.get("inputs") or [])
+        )
+        if lh in ("python 3", "python", "node.js", "nodejs", "javascript", "typescript", "html", "css", "sql", "c++", "java", "react") and not has_term_ctrl and not has_xterm_input:
+            return False
+        if has_term_ctrl or has_xterm_input:
+            return True
+
+        focused_low = _focus_problem_text(ax_text, 2200).lower()
+        strong_phrases = (
+            "in the terminal", "using the terminal", "open terminal", "run the command",
+            "execute the command", "using bash", "using linux", "linux command",
+            "shell command", "git command", "using git", "git repository", "git repo",
+            "initialize a git", "initialise a git", "create a branch", "switch to branch",
+            "commit the changes", "stage the file", "staging area", "merge the branch",
+            "git init", "git clone", "git checkout", "git commit", "git status", "git add",
+            "git branch", "git merge", "git rebase", "git stash", "chmod ", "chown ",
+            "mkdir -p", "symlink", "symbolic link",
+        )
+        if any(p in focused_low for p in strong_phrases):
+            return True
+        if re.search(r"(?:^|\n)\s*(?:[a-z0-9_.-]+@[a-z0-9_.-]+:[^\n$#]*[$#]|bash-\d+\.\d+[$#])\s*", ax_text.lower()):
+            return True
+        return False
+
+    @staticmethod
+    def _find_terminal_click_point(ui: dict[str, Any]) -> tuple[float, float] | None:
+        """Compute a reliable click point inside the terminal canvas (xterm.js, split lab pane, or native shell)."""
+        for it in ui.get("inputs") or []:
+            meta = (str(it.get("title") or "") + " " + str(it.get("role_desc") or "")).lower()
+            if ("xterm" in meta or "terminal" in meta) and int(it.get("w", 0)) >= 20 and int(it.get("h", 0)) >= 12:
+                return (
+                    float(it["x"]) + min(120.0, float(it["w"]) / 2.0),
+                    float(it["y"]) + min(60.0, float(it["h"]) / 2.0),
+                )
+        wb = ui.get("window_bounds") or {}
+        wx = int(wb.get("x", 0))
+        wy = int(wb.get("y", 0))
+        ww = int(wb.get("w", 0))
+        wh = int(wb.get("h", 0))
+        for ctrl in ui.get("controls") or []:
+            ct = (ctrl.get("title") or "").strip().lower()
+            if ct in ("clear terminal", "reset terminal", "restart terminal", "verify", "check", "check answer", "check solution", "evaluate", "run check") and int(ctrl.get("y", 0)) > 0:
+                tx = int(ctrl["x"]) - 40 if ct in ("verify", "check", "check answer", "check solution", "evaluate", "run check") else int(ctrl["x"]) - 20
+                ty = int(ctrl["y"]) + 110 if int(ctrl["y"]) < wy + wh - 180 else int(ctrl["y"]) - 120
+                if ww >= 600:
+                    tx = max(wx + int(ww * 0.56), min(wx + ww - 80, tx))
+                    ty = max(wy + 160, min(wy + wh - 110, ty))
+                return (float(tx), float(ty))
+        if ww >= 800 and wh >= 450:
+            return (float(wx + int(ww * 0.72)), float(wy + int(wh * 0.52)))
+        if ww >= 300 and wh >= 250:
+            return (float(wx + int(ww * 0.5)), float(wy + int(wh * 0.55)))
         return None
 
     @staticmethod
@@ -3685,6 +3779,7 @@ class JarvisAgent:
 
         lang_hint = ""
         for cand_lang in (
+            "Linux", "Bash", "Shell", "Git", "Terminal", "Sh", "Zsh",
             "Python 3", "Python", "Node.js", "NodeJS", "JavaScript",
             "TypeScript", "HTML", "CSS", "SQL", "C++", "Java", "React",
         ):
@@ -3703,6 +3798,170 @@ class JarvisAgent:
                 if ct in ("script.js", "app.js", "index.js", "server.js", "nodejs", "node.js"):
                     lang_hint = "Node.js" if ("server" in ct or "node" in ct) else "JavaScript"
                     break
+                if ct in ("terminal", "bash", "shell", "linux", "git", "clear terminal", "reset terminal"):
+                    lang_hint = "Bash"
+                    break
+
+        # Case 1.5: Interactive Linux / Git / Bash Terminal Lab (type one command + press Enter after each!)
+        if self._is_terminal_lab_ui(ui, ax_text, lang_hint) or any(
+            k in q_low for k in ("linux question", "git question", "terminal command", "bash command", "shell command")
+        ):
+            term_click = self._find_terminal_click_point(ui)
+            t_problem_crop = problem_crop
+            t_pane_crop = None
+            if wb and int(wb.get("w", 0)) >= 850:
+                wx, wy, ww, wh = int(wb["x"]), int(wb["y"]), int(wb["w"]), int(wb["h"])
+                split_x = int(term_click[0] - 120) if term_click else (wx + int(ww * 0.48))
+                split_x = max(wx + 320, min(wx + int(ww * 0.60), split_x))
+                if not t_problem_crop:
+                    px = wx + 88
+                    py = wy + 120
+                    pw = split_x - px - 6
+                    ph = wh - 130
+                    if pw >= 240 and ph >= 200:
+                        t_problem_crop = (px, py, pw, ph)
+                tx_c = split_x
+                tw_c = (wx + ww) - tx_c - 8
+                ty_c = wy + 110
+                th_c = wh - 120
+                if tw_c >= 240 and th_c >= 180:
+                    t_pane_crop = (tx_c, ty_c, tw_c, th_c)
+
+            term_initial_ocr = (
+                await asyncio.to_thread(self.vision.capture_region_ocr, t_pane_crop)
+                if t_pane_crop
+                else ""
+            )
+            term_res = await self.vision.solve_terminal_commands(
+                question,
+                target_app=target_app,
+                window_id=wid,
+                ax_text=ax_text,
+                problem_crop_rect=t_problem_crop,
+                terminal_output=term_initial_ocr,
+                language_hint=lang_hint or "Linux/Git Terminal",
+            )
+            if not term_res.get("ok") or not term_res.get("commands"):
+                return {"ok": False, "kind": "terminal", "error": term_res.get("error") or "No terminal commands generated"}
+
+            all_executed: list[str] = []
+            cmds_to_run = list(term_res["commands"])
+            exec_res = await asyncio.to_thread(
+                self.mac.execute_terminal_commands,
+                cmds_to_run,
+                target_app,
+                term_click,
+                0.42,
+                True,
+                True,
+            )
+            if not exec_res.get("ok"):
+                return {
+                    "ok": False,
+                    "kind": "terminal",
+                    "error": exec_res.get("error") or "Terminal command execution blocked or failed.",
+                    "paste_res": exec_res,
+                }
+            all_executed.extend(exec_res.get("executed_commands") or [])
+
+            # Inspect terminal output for Bash/Git errors & auto-repair up to 2 times
+            last_term_out = term_initial_ocr
+            for _repair_try in range(2):
+                await asyncio.sleep(0.45)
+                post_ui = await asyncio.to_thread(self.app_context.inspect_app_ui, target_app)
+                post_ocr = (
+                    await asyncio.to_thread(self.vision.capture_region_ocr, t_pane_crop)
+                    if t_pane_crop
+                    else ""
+                )
+                combined_out = f"{post_ui.get('text', '')}\n{post_ocr}"
+                has_err, err_snip = detect_terminal_errors(combined_out)
+                last_term_out = combined_out
+                if not has_err or err_snip in term_initial_ocr:
+                    break
+                fix_cmds = await self.vision.repair_terminal_commands(
+                    str(term_res.get("problem_prompt") or ""),
+                    all_executed,
+                    err_snip,
+                )
+                if not fix_cmds:
+                    break
+                fix_exec = await asyncio.to_thread(
+                    self.mac.execute_terminal_commands,
+                    fix_cmds,
+                    target_app,
+                    term_click,
+                    0.45,
+                    False,
+                    True,
+                )
+                if not fix_exec.get("ok"):
+                    break
+                all_executed.extend(fix_exec.get("executed_commands") or [])
+
+            # Click Verify/Check/Run/Evaluate (and Submit when all pass) if present
+            judge_status = "not_run"
+            run_ctrl = self._find_run_control(ui)
+            submit_ctrl = self._find_submit_control(ui)
+            verify_ctrl = run_ctrl or (submit_ctrl if should_submit else None)
+            _, before_j = self._judge_status(last_term_out)
+            if verify_ctrl and target_app:
+                vx = float(verify_ctrl["x"]) + float(verify_ctrl["w"]) / 2.0
+                vy = float(verify_ctrl["y"]) + float(verify_ctrl["h"]) / 2.0
+                for v_try in range(2):
+                    pre_v_ui = await asyncio.to_thread(self.app_context.inspect_app_ui, target_app)
+                    await asyncio.to_thread(self.mac.click_abs, vx, vy, 1)
+                    if verify_ctrl is submit_ctrl:
+                        await self._handle_confirmation_or_permission_dialogs(
+                            target_app, pre_v_ui.get("controls") or [], max_rounds=2
+                        )
+                    j_stat, j_snip = await self._poll_judge_result(
+                        target_app, t_pane_crop, min_wait=1.4, max_wait=6.5, before_snip=before_j
+                    )
+                    before_j = j_snip
+                    if j_stat in ("passed", "failed"):
+                        judge_status = j_stat
+                    if j_stat == "passed" or v_try == 1:
+                        break
+                    if j_stat == "failed":
+                        fix_cmds = await self.vision.repair_terminal_commands(
+                            str(term_res.get("problem_prompt") or ""),
+                            all_executed,
+                            j_snip,
+                        )
+                        if not fix_cmds:
+                            break
+                        fx_res = await asyncio.to_thread(
+                            self.mac.execute_terminal_commands,
+                            fix_cmds,
+                            target_app,
+                            term_click,
+                            0.45,
+                            False,
+                            True,
+                        )
+                        if not fx_res.get("ok"):
+                            break
+                        all_executed.extend(fx_res.get("executed_commands") or [])
+                if should_submit and judge_status == "passed" and run_ctrl and submit_ctrl and submit_ctrl is not run_ctrl:
+                    sx = float(submit_ctrl["x"]) + float(submit_ctrl["w"]) / 2.0
+                    sy = float(submit_ctrl["y"]) + float(submit_ctrl["h"]) / 2.0
+                    pre_s_ui = await asyncio.to_thread(self.app_context.inspect_app_ui, target_app)
+                    await asyncio.to_thread(self.mac.click_abs, sx, sy, 1)
+                    await self._handle_confirmation_or_permission_dialogs(
+                        target_app, pre_s_ui.get("controls") or [], max_rounds=2
+                    )
+
+            return {
+                "ok": True,
+                "kind": "terminal",
+                "written_text": "\n".join(all_executed),
+                "executed_commands": all_executed,
+                "judge_status": judge_status,
+                "click_point": term_click,
+                "paste_res": exec_res,
+                "tools": ["inspect_screen", "execute_terminal_commands"],
+            }
 
         res = await self.vision.solve_for_insertion(
             question,
@@ -3908,6 +4167,26 @@ class JarvisAgent:
                 "target_app": target_app,
                 "selected_option": opt_lbl,
                 "tools": res.get("tools", ["inspect_screen"]),
+                "action": "solve_screen",
+            }
+
+        if res.get("kind") == "terminal":
+            cmds_list = res.get("executed_commands") or []
+            j_st = res.get("judge_status", "not_run")
+            if j_st == "passed":
+                r_txt = f"Executed {len(cmds_list)} terminal command(s) with Enter in {target_app} and verified all checks passed, sir."
+            elif j_st == "failed":
+                r_txt = f"Executed {len(cmds_list)} terminal command(s) with Enter in {target_app} and attempted repair, though some checks still need review."
+            else:
+                r_txt = f"Executed {len(cmds_list)} terminal command(s) with Enter directly in {target_app}, sir."
+            return {
+                "reply": r_txt,
+                "written_text": str(res.get("written_text", "")),
+                "executed_commands": cmds_list,
+                "target_app": target_app,
+                "click_point": res.get("click_point"),
+                "judge_status": j_st,
+                "tools": res.get("tools", ["inspect_screen", "execute_terminal_commands"]),
                 "action": "solve_screen",
             }
 

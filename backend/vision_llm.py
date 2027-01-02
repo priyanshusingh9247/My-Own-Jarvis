@@ -82,6 +82,100 @@ def clean_insertable_answer(raw: str) -> str:
     return text
 
 
+def _sh_single_quote(text: str) -> str:
+    return "'" + text.replace("'", "'\"'\"'") + "'"
+
+
+def clean_terminal_commands(raw: str) -> list[str]:
+    """Parse LLM output into clean, individual shell/git commands ready for line-by-line Enter execution."""
+    text = (raw or "").replace("\r\n", "\n").replace("\r", "\n").strip()
+    if not text:
+        return []
+    fences = re.findall(r"```(?:[\w+#.-]+)?[ \t]*\n([\s\S]*?)```", text)
+    if fences:
+        text = "\n".join(f.strip("\n") for f in fences if f.strip())
+
+    # Convert simple cat << 'EOF' > file ... EOF heredocs into single-line printf commands
+    text = re.sub(
+        r"(?m)^\s*cat\s*<<-?\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?\s*(>>?)\s*(\S+)\s*\n([\s\S]*?)\n\s*\1\s*$",
+        _replace_heredoc_groups,
+        text,
+    )
+
+    # Collapse trailing backslash line continuations into single executable lines
+    raw_lines = text.split("\n")
+    joined: list[str] = []
+    acc = ""
+    for ln in raw_lines:
+        cur = ln.lstrip() if acc else ln
+        stripped_r = cur.rstrip()
+        if stripped_r.endswith("\\") and not stripped_r.endswith("\\\\"):
+            acc += stripped_r[:-1].rstrip() + " "
+        else:
+            joined.append(acc + stripped_r)
+            acc = ""
+    if acc.strip():
+        joined.append(acc.strip())
+
+    cmds: list[str] = []
+    for ln in joined:
+        s = ln.strip()
+        if not s:
+            continue
+        if s.startswith("```"):
+            continue
+        if s.startswith("#") and not s.startswith("#!"):
+            continue
+        # Strip conversational prefixes
+        if re.match(r"^(?:sure|certainly|here(?:'s| is| are)|step\s+\d+[:.)]|note[: ]|explanation[: ]|output[: ])", s, re.IGNORECASE):
+            continue
+        # Strip leading numbered bullets like "1. git init" or "- git add ."
+        s = re.sub(r"^(?:\d+[.)]|[-*•])\s+", "", s).strip()
+        # Strip leading shell prompts like "$ ", "student@host:~/repo$ ", "root@lab:~# ", "PS C:\> "
+        s = re.sub(r"^(?:[A-Za-z0-9_.-]+@[A-Za-z0-9_.-]+:[^\s$#]*[$#]|PS\s+[A-Za-z]:\\[^>]*>|bash-[0-9.]+[$#]|[$#>])\s+", "", s).strip()
+        if s.startswith("`") and s.endswith("`") and s.count("`") == 2:
+            s = s[1:-1].strip()
+        if not s or (s.startswith("#") and not s.startswith("#!")):
+            continue
+        cmds.append(s)
+    return cmds[:24]
+
+
+def _replace_heredoc_groups(m: re.Match[str]) -> str:
+    redir = m.group(2).strip()
+    target = m.group(3).strip()
+    body = m.group(4).rstrip("\n")
+    if not body:
+        return f"touch {target}"
+    quoted_lines = " ".join(_sh_single_quote(ln) for ln in body.split("\n"))
+    return f"printf '%s\\n' {quoted_lines} {redir} {target}"
+
+
+_TERMINAL_ERROR_PATTERNS = (
+    r"(?:bash|sh|zsh|dash):[^\n]*(?:command not found|no such file or directory|permission denied|syntax error|not found|is a directory|not a directory)",
+    r"\bfatal:\s+[^\n]+",
+    r"\berror:\s*(?:pathspec|failed to|could not|unknown switch|unknown option|did not match|src refspec|your local changes|invalid|not possible)[^\n]*",
+    r"\b(?:mkdir|rmdir|cp|mv|rm|cat|grep|find|chmod|chown|tar|ln|touch|head|tail|sed|awk):[^\n]*(?:cannot|no such|permission denied|missing operand|invalid option|unrecognized option|not a directory|is a directory|omitting directory|file exists)",
+    r"\b(?:not a git repository|author identity unknown|please tell me who you are|nothing to commit|merge conflict|automatic merge failed|unknown revision|bad revision|ambiguous argument|syntax error near unexpected token|unmatched quote|unexpected eof)\b",
+    r"\bcommand not found\b",
+)
+
+
+def detect_terminal_errors(output_text: str) -> tuple[bool, str]:
+    """Detect real Bash/Zsh/Linux/Git errors in terminal OCR/AX output."""
+    raw = (output_text or "").strip()
+    if not raw:
+        return (False, "")
+    tail = raw[-1800:]
+    for pat in _TERMINAL_ERROR_PATTERNS:
+        m = re.search(pat, tail, flags=re.IGNORECASE)
+        if m:
+            start = max(0, m.start() - 60)
+            end = min(len(tail), m.end() + 180)
+            return (True, tail[start:end].strip())
+    return (False, "")
+
+
 def _focus_problem_text(text: str, limit: int = 3800) -> str:
     """Trim navigation sidebars, inactive question pills, and trailing right-pane editor text."""
     raw = (text or "").strip()
@@ -255,6 +349,8 @@ def _detect_code_language(language_hint: str = "", problem_corpus: str = "", cle
         return "css"
     if "sql" in hint:
         return "sql"
+    if any(k in hint for k in ("bash", "shell", "linux", "git", "terminal", "zsh", "cli", "ubuntu")) or hint.strip() == "sh":
+        return "bash"
     if "c++" in hint or "cpp" in hint:
         return "cpp"
     if "java" in hint and "javascript" not in hint:
@@ -280,6 +376,8 @@ def _detect_code_language(language_hint: str = "", problem_corpus: str = "", cle
         return "java"
     if "python" in corp_low or any(k in (clean_code or "") for k in ("def ", "print(", "import ")):
         return "python"
+    if any(k in corp_low for k in ("git init", "git commit", "git branch", "git checkout", "chmod ", "mkdir ", "in the terminal", "linux command", "shell command", "bash command")):
+        return "bash"
     return "text"
 
 
@@ -395,6 +493,21 @@ class VisionAssistant:
         except Exception:
             pass
         return None
+
+    async def find_best_code_model(self) -> str:
+        """Prefer stronger local coding/reasoning model (e.g. qwen2.5:7b) for multi-step CLI/Git tasks."""
+        try:
+            async with httpx.AsyncClient(timeout=2.0) as client:
+                r = await client.get(f"{self.ollama_host}/api/tags")
+                if r.status_code == 200:
+                    names = [str(m.get("name", "")) for m in r.json().get("models", [])]
+                    for pref in ("qwen2.5-coder:7b", "qwen2.5-coder", "qwen2.5:7b", "qwen2.5:14b", "llama3.1:8b"):
+                        for name in names:
+                            if name.lower().startswith(pref):
+                                return name
+        except Exception:
+            pass
+        return self.text_model
 
     def _run_mac_ocr(self, image_path: Path) -> str:
         if not MAC_OCR_BIN.exists():
@@ -649,6 +762,168 @@ class VisionAssistant:
             "problem_prompt": user_msg,
             "target_app": active,
         }
+
+    async def solve_terminal_commands(
+        self,
+        question: str = "",
+        target_app: str | None = None,
+        window_id: int = 0,
+        ax_text: str = "",
+        problem_crop_rect: tuple[int, int, int, int] | None = None,
+        terminal_output: str = "",
+        language_hint: str = "bash",
+    ) -> dict[str, Any]:
+        """Generate ordered executable Linux/Git shell commands (one per line) to run with Enter after each."""
+        b64, ocr_info = await asyncio.to_thread(self._capture_and_ocr, window_id, problem_crop_rect)
+        if b64 is None and not ax_text and not terminal_output:
+            return {"ok": False, "error": ocr_info}
+
+        await ensure_ollama_running(self.ollama_host)
+        active = target_app or _active_app()
+        model = await self.find_vision_model()
+        focused_ax = _focus_problem_text(ax_text, 4400)
+        focused_ocr = _focus_problem_text(ocr_info, 3800)
+        task_corpus = f"{language_hint} {focused_ax} {focused_ocr} {question}".lower()
+        is_git_task = bool(re.search(r"\b(?:git|repository|repo|commit|branch|merge|rebase|stash|gitignore|checkout|tag)\b", task_corpus))
+        if is_git_task:
+            sys_instruction = (
+                "You solve Git and Linux hands-on terminal lab questions.\n"
+                "Your output will be executed line-by-line inside a live bash/zsh terminal with Enter pressed after EVERY line.\n"
+                "STRICT OUTPUT RULES:\n"
+                "1. Output ONLY raw executable command(s), ONE complete command per line.\n"
+                "2. ZERO markdown fences (```), ZERO `$ ` / `user@host$` prompts, ZERO numbering (`1.`), ZERO comments (`#`), ZERO explanations.\n"
+                "3. NEVER use interactive editors/pagers (vim, nano, less, more, top).\n"
+                "4. For Git: use `git init -b main` (never `-m` on `git init`), `git add <file>`, `git commit -m \"msg\"`, and `git checkout -b <branch>` to create and switch branches.\n"
+                "5. Read exact filenames, paths, permissions, branch names, tags, remotes, and commit messages verbatim from the task.\n"
+                "6. Only perform the steps explicitly asked for in the task — do NOT push or invent extra branches/steps not asked.\n"
+                "7. NEVER output sudo, rm -rf /, ssh, or destructive system commands."
+            )
+        else:
+            sys_instruction = (
+                "You solve Linux, Bash, and shell command-line hands-on terminal lab questions.\n"
+                "Your output will be executed line-by-line inside a live bash/zsh terminal with Enter pressed after EVERY line.\n"
+                "STRICT OUTPUT RULES:\n"
+                "1. Output ONLY raw executable shell command(s), ONE complete command per line.\n"
+                "2. ZERO markdown fences (```), ZERO `$ ` / `user@host$` prompts, ZERO numbering (`1.`), ZERO comments (`#`), ZERO explanations.\n"
+                "3. NEVER use interactive editors/pagers (vim, nano, less, more, top).\n"
+                "4. Read exact filenames, directory names, file contents, permissions, and link names verbatim from the task.\n"
+                "5. Use `mkdir -p` for nested directories, `-r`/`-R` for recursive cp/chmod/grep, and single-line `echo` or `printf` to write files.\n"
+                "6. Emit ONLY the exact commands needed to satisfy the numbered task steps — nothing extra.\n"
+                "7. NEVER output sudo, rm -rf /, ssh, or destructive system commands."
+            )
+        sections = [f"Active App: {active}", f"Mode: {language_hint or ('Git Terminal Lab' if is_git_task else 'Linux Terminal Lab')}"]
+        if focused_ax:
+            sections.append(f"Task UI Text:\n{focused_ax}")
+        if focused_ocr:
+            sections.append(f"Task Panel OCR:\n{focused_ocr}")
+        if terminal_output:
+            sections.append(f"Current Terminal Screen:\n{terminal_output[-1500:]}")
+        sections.append(f"Request: {question or 'Execute the required Linux or Git command(s) in the terminal.'}")
+        user_msg = "\n\n".join(sections)
+
+        text_model = await self.find_best_code_model()
+        raw = ""
+        used_model = model or text_model
+        try:
+            async with httpx.AsyncClient(timeout=60.0) as client:
+                if model and b64:
+                    resp = await client.post(
+                        f"{self.ollama_host}/api/chat",
+                        json={
+                            "model": model,
+                            "stream": False,
+                            "options": {"temperature": 0.05, "num_predict": 600},
+                            "messages": [
+                                {"role": "system", "content": sys_instruction},
+                                {"role": "user", "content": user_msg, "images": [b64]},
+                            ],
+                        },
+                    )
+                else:
+                    used_model = f"{text_model}+macOS-AX+OCR"
+                    resp = await client.post(
+                        f"{self.ollama_host}/api/chat",
+                        json={
+                            "model": text_model,
+                            "stream": False,
+                            "options": {"temperature": 0.05, "num_predict": 600},
+                            "messages": [
+                                {"role": "system", "content": sys_instruction},
+                                {"role": "user", "content": user_msg},
+                            ],
+                        },
+                    )
+                resp.raise_for_status()
+                raw = (resp.json().get("message", {}) or {}).get("content", "").strip()
+        except Exception as exc:
+            return {"ok": False, "error": str(exc)}
+
+        commands = clean_terminal_commands(raw)
+        if not is_git_task:
+            commands = [c for c in commands if not re.match(r"^\s*git(?:\s|$)", c, re.IGNORECASE)]
+        if not commands:
+            return {"ok": False, "error": "Model returned no executable terminal commands."}
+        return {
+            "ok": True,
+            "model": used_model,
+            "language": "bash",
+            "commands": commands,
+            "raw": raw,
+            "problem_prompt": user_msg,
+            "target_app": active,
+        }
+
+    async def repair_terminal_commands(
+        self,
+        context_prompt: str,
+        executed_commands: list[str],
+        terminal_feedback: str,
+        model_name: str | None = None,
+    ) -> list[str]:
+        """Generate ONLY the corrective follow-up shell/git command(s) after a terminal error or failed check."""
+        sys_msg = (
+            "You fix failed Linux/Bash/Git lab terminal attempts.\n"
+            "Output ONLY the minimal corrective follow-up command(s) to run next, ONE command per line.\n"
+            "ZERO markdown fences, ZERO `$ ` prompts, ZERO explanations, ZERO repeating commands that ALREADY succeeded.\n"
+            "IMPORTANT: If `git commit` failed due to missing author/email ('Author identity unknown', 'no email was given', 'no name was given', or 'Please tell me who you are'), "
+            "output BOTH `git config user.name \"Student\"` AND `git config user.email \"student@example.com\"` AND THEN re-run the failed `git commit -m \"...\"` command."
+        )
+        prompt = (
+            f"{context_prompt}\n\n"
+            f"Commands already attempted (the last one may have FAILED):\n" + "\n".join(executed_commands[-12:]) + "\n\n"
+            f"Terminal / Verification output:\n{terminal_feedback[-1600:]}\n\n"
+            "Output ONLY the corrective command(s) to run next (one per line), including re-running the failed command if it didn't succeed."
+        )
+        try:
+            rep_model = model_name or await self.find_best_code_model()
+            async with httpx.AsyncClient(timeout=45.0) as client:
+                rep = await client.post(
+                    f"{self.ollama_host}/api/chat",
+                    json={
+                        "model": rep_model,
+                        "stream": False,
+                        "options": {"temperature": 0.05, "num_predict": 400},
+                        "messages": [
+                            {"role": "system", "content": sys_msg},
+                            {"role": "user", "content": prompt},
+                        ],
+                    },
+                )
+                rep.raise_for_status()
+                raw = (rep.json().get("message", {}) or {}).get("content", "")
+                cmds = clean_terminal_commands(raw)
+                fb_low = (terminal_feedback or "").lower()
+                if any(k in fb_low for k in ("no email was given", "no name was given", "author identity unknown", "please tell me who you are")):
+                    if not any("user.name" in c for c in cmds):
+                        cmds.insert(0, 'git config user.name "Student"')
+                    if not any("user.email" in c for c in cmds):
+                        cmds.insert(1, 'git config user.email "student@example.com"')
+                    last_commit = next((c for c in reversed(executed_commands) if c.strip().startswith("git commit")), "")
+                    if last_commit and not any(c.strip().startswith("git commit") for c in cmds):
+                        cmds.append(last_commit)
+                return cmds
+        except Exception:
+            return []
 
     async def repair_python_code(
         self,

@@ -459,8 +459,11 @@ class WinInputController:
             pass
 
     def key_combo(self, keycode: int, flags: int = 0) -> None:
-        # Map common macOS virtual keycodes used by agent.py (36=Enter, 53=Esc, 123/124=Arrows)
-        vk_map = {36: VK_RETURN, 53: VK_ESCAPE, 49: VK_SPACE, 123: VK_LEFT, 124: VK_RIGHT, 125: VK_DOWN, 126: VK_UP}
+        # Map common macOS virtual keycodes used by agent.py (36=Enter, 53=Esc, 32=U, 8=C, 123/124=Arrows)
+        vk_map = {
+            36: VK_RETURN, 53: VK_ESCAPE, 49: VK_SPACE, 32: ord("U"), 8: ord("C"),
+            9: ord("V"), 48: 0x09, 123: VK_LEFT, 124: VK_RIGHT, 125: VK_DOWN, 126: VK_UP,
+        }
         vk = vk_map.get(int(keycode), int(keycode))
         if flags:
             send_hotkey(VK_CONTROL, vk)
@@ -469,6 +472,69 @@ class WinInputController:
 
     def activate_app(self, app_name: str | None) -> bool:
         return activate_window_by_name(app_name)
+
+    def type_text_raw(self, line: str) -> None:
+        send_unicode_text((line or "").replace("\r", "").replace("\n", ""))
+
+    def press_enter(self, target_app: str | None = None, click_point: tuple[float, float] | None = None) -> dict[str, Any]:
+        if target_app:
+            activate_window_by_name(target_app)
+        if click_point is not None:
+            self.click_abs(click_point[0], click_point[1])
+            time.sleep(0.08)
+        tap_vk(VK_RETURN)
+        return {"ok": True, "target_app": target_app or get_foreground_app()}
+
+    def execute_terminal_commands(
+        self,
+        commands: list[str],
+        target_app: str | None = None,
+        click_point: tuple[float, float] | None = None,
+        delay_between: float = 0.42,
+        clear_line: bool = True,
+        use_type: bool = True,
+    ) -> dict[str, Any]:
+        from backend.security import validate_ui_terminal_command
+
+        clean_cmds = [str(c).strip() for c in (commands or []) if str(c).strip()]
+        if not clean_cmds:
+            return {"ok": False, "executed_commands": [], "blocked_commands": [], "error": "No commands to execute"}
+        blocked: list[dict[str, str]] = []
+        safe_cmds: list[str] = []
+        for cmd in clean_cmds:
+            ok_cmd, reason = validate_ui_terminal_command(cmd)
+            if not ok_cmd:
+                blocked.append({"command": cmd, "reason": reason})
+            else:
+                safe_cmds.append(cmd)
+        if blocked:
+            return {
+                "ok": False,
+                "executed_count": 0,
+                "executed_commands": [],
+                "blocked_commands": blocked,
+                "error": f"Blocked unsafe terminal command: {blocked[0]['reason']}",
+            }
+        if target_app:
+            activate_window_by_name(target_app)
+            time.sleep(0.15)
+        if click_point is not None:
+            self.click_abs(click_point[0], click_point[1])
+            time.sleep(0.10)
+        if clear_line:
+            send_hotkey(VK_CONTROL, ord("U"))
+            time.sleep(0.05)
+        executed: list[str] = []
+        for cmd in safe_cmds:
+            if not use_type and len(cmd) > 180 and write_clipboard(cmd):
+                send_hotkey(VK_CONTROL, ord("V"))
+            else:
+                send_unicode_text(cmd)
+            time.sleep(0.06)
+            tap_vk(VK_RETURN)
+            executed.append(cmd)
+            time.sleep(max(0.2, delay_between))
+        return {"ok": True, "executed_count": len(executed), "executed_commands": executed, "blocked_commands": [], "target_app": target_app or get_foreground_app()}
 
     def type_text(self, text: str, app_name: str | None = None, **_: Any) -> dict[str, Any]:
         if app_name:

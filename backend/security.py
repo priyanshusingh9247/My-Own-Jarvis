@@ -486,6 +486,188 @@ def check_sandbox_code_safety(code: str, lang: str = "python") -> list[str]:
     return []
 
 
+_UI_TERMINAL_ALLOWED_CMDS = frozenset(
+    {
+        "pwd", "ls", "ll", "la", "cd", "mkdir", "rmdir", "touch", "cp", "mv", "rm",
+        "cat", "tac", "echo", "printf", "grep", "egrep", "fgrep", "find", "locate",
+        "wc", "head", "tail", "sort", "uniq", "cut", "paste", "tr", "sed", "awk",
+        "tee", "diff", "cmp", "comm", "chmod", "chown", "chgrp", "ln", "stat",
+        "file", "basename", "dirname", "realpath", "readlink", "tar", "gzip",
+        "gunzip", "bzip2", "bunzip2", "xz", "zip", "unzip", "ps", "df", "du",
+        "free", "uname", "whoami", "id", "groups", "hostname", "date", "cal",
+        "which", "whereis", "type", "man", "help", "true", "false", "test", "[",
+        "clear", "history", "alias", "export", "seq", "xargs", "git", "python3",
+        "python", "node", "npm", "npx", "bash", "sh", "expr", "bc", "rev", "nl",
+        "fold", "fmt", "column", "hexdump", "od", "md5sum", "sha256sum", "cksum",
+        "tree", "sleep", "umask", "who", "w", "uptime", "nproc", "lscpu",
+        "lsblk", "ping", "dig", "nslookup", "ifconfig", "ip", "ss", "netstat",
+        "curl",
+    }
+)
+
+_UI_TERMINAL_BLOCKED_CMDS = frozenset(
+    {
+        "sudo", "su", "doas", "pkexec", "osascript", "security", "defaults",
+        "launchctl", "systemctl", "service", "shutdown", "reboot", "halt",
+        "poweroff", "init", "mkfs", "fdisk", "parted", "diskutil", "dd",
+        "mount", "umount", "nc", "netcat", "ncat", "socat", "nmap", "ssh",
+        "scp", "sftp", "rsync", "telnet", "ftp", "kill", "killall", "pkill",
+        "crontab", "at", "chsh", "passwd", "useradd", "userdel", "usermod",
+        "groupadd", "groupdel", "env", "printenv", "vim", "vi", "nano",
+        "emacs", "less", "more", "top", "htop", "wget",
+    }
+)
+
+_UI_TERMINAL_HARD_DENY_PATTERNS = (
+    (re.compile(r":\s*\(\s*\)\s*\{"), "Fork bomb blocked"),
+    (re.compile(r"\b(?:curl|wget)\b[^;\n]*\|\s*(?:ba|z|da|k)?sh\b", re.IGNORECASE), "Piping remote download to shell is blocked"),
+    (re.compile(r"\$\(\s*(?:curl|wget)\b", re.IGNORECASE), "Remote command substitution is blocked"),
+    (re.compile(r"`\s*(?:curl|wget)\b", re.IGNORECASE), "Remote backtick substitution is blocked"),
+    (re.compile(r"\b(?:LD_PRELOAD|LD_LIBRARY_PATH|DYLD_INSERT_LIBRARIES|DYLD_LIBRARY_PATH)\s*="), "Dynamic loader env injection blocked"),
+    (re.compile(r"\b(?:bash|sh|zsh)\s+-[a-z]*c\s+.*(?:\brm\s+-[a-z]*r|\bcurl\b|\bwget\b|\bsudo\b)", re.IGNORECASE), "Nested destructive shell invocation blocked"),
+    (re.compile(r"\bgit\b.*\balias\.[^=\s]*=!", re.IGNORECASE), "Git shell alias execution blocked"),
+    (re.compile(r"\bgit\b.*\bcore\.(?:sshcommand|editor|pager|fsmonitor)\b", re.IGNORECASE), "Git arbitrary command hook blocked"),
+)
+
+_UI_SENSITIVE_SUBSTRINGS = (
+    ".ssh", ".aws", ".gnupg", ".env", ".jarvis_session_token", "jarvis_config",
+    "voiceprint_owner", "id_rsa", "id_ed25519", "keychain", "/etc/shadow",
+    "known_hosts", "authorized_keys",
+)
+
+_RM_PROTECTED_PREFIXES = (
+    "/etc", "/usr", "/bin", "/sbin", "/lib", "/var", "/sys", "/proc", "/dev",
+    "/boot", "/system", "/library", "/applications", "/users", "/home", "/root",
+)
+
+
+def _split_shell_segments(cmd: str) -> list[str]:
+    """Split a single shell command line on unquoted `;`, `&&`, `||`, `|`."""
+    segs: list[str] = []
+    buf: list[str] = []
+    quote: str | None = None
+    i = 0
+    n = len(cmd)
+    while i < n:
+        ch = cmd[i]
+        if ch == "\\" and quote != "'" and i + 1 < n:
+            buf.append(ch)
+            buf.append(cmd[i + 1])
+            i += 2
+            continue
+        if quote:
+            buf.append(ch)
+            if ch == quote:
+                quote = None
+            i += 1
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            buf.append(ch)
+            i += 1
+            continue
+        if ch == ";":
+            s = "".join(buf).strip()
+            if s:
+                segs.append(s)
+            buf = []
+            i += 1
+            continue
+        if ch in ("&", "|") and i + 1 < n and cmd[i + 1] == ch:
+            s = "".join(buf).strip()
+            if s:
+                segs.append(s)
+            buf = []
+            i += 2
+            continue
+        if ch == "|":
+            s = "".join(buf).strip()
+            if s:
+                segs.append(s)
+            buf = []
+            i += 1
+            continue
+        buf.append(ch)
+        i += 1
+    tail = "".join(buf).strip()
+    if tail:
+        segs.append(tail)
+    return segs
+
+
+def validate_ui_terminal_command(raw_line: str) -> tuple[bool, str]:
+    """Validate a single Linux/Git command before typing & executing it inside an in-app lab terminal."""
+    cmd = (raw_line or "").strip()
+    if not cmd:
+        return False, "Empty command"
+    if len(cmd) > 500:
+        return False, "Terminal command exceeds 500 character limit"
+    if any(c in cmd for c in ("\x00", "\r", "\n", "\x1b")):
+        return False, "Control/escape characters disallowed in terminal command"
+    low_all = cmd.lower()
+    for pat, msg in _UI_TERMINAL_HARD_DENY_PATTERNS:
+        if pat.search(cmd):
+            return False, msg
+    for tok in _UI_SENSITIVE_SUBSTRINGS:
+        if tok in low_all:
+            return False, f"Access to protected path/secret '{tok}' is disallowed"
+
+    # Allow bare variable assignment like FOO=bar or NAME="Priyanshu"
+    segments = _split_shell_segments(cmd)
+    if not segments:
+        return False, "Empty command"
+    for seg in segments:
+        try:
+            tokens = shlex.split(seg, posix=True)
+        except ValueError as exc:
+            return False, f"Malformed shell syntax: {exc}"
+        if not tokens:
+            continue
+        # Skip inline env assignments (e.g. LANG=C sort file) unless dangerous loader var
+        idx = 0
+        while idx < len(tokens) and re.match(r"^[A-Za-z_][A-Za-z0-9_]*=.*", tokens[idx]):
+            var_name = tokens[idx].split("=", 1)[0].upper()
+            if var_name in ("LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH"):
+                return False, f"Blocked env var assignment '{var_name}'"
+            idx += 1
+        if idx >= len(tokens):
+            continue
+        prog = Path(tokens[idx]).name.lower()
+        args = tokens[idx + 1 :]
+        if prog in _UI_TERMINAL_BLOCKED_CMDS:
+            return False, f"Command '{prog}' is blocked in automated terminal execution"
+        if prog not in _UI_TERMINAL_ALLOWED_CMDS:
+            return False, f"Command '{prog}' is not in the Linux/Git lab allowlist"
+        if prog == "git":
+            for a in args:
+                al = a.lower()
+                if al in ("-c", "--exec-path", "--upload-pack", "--receive-pack") or al.startswith(("--exec-path=", "--upload-pack=", "--receive-pack=")):
+                    return False, f"Blocked git option '{a}'"
+        if prog == "rm":
+            for a in args:
+                if a.startswith("-"):
+                    continue
+                if a in (">", ">>", "<", "2>", "2>&1"):
+                    break
+                norm = a.rstrip("/") or "/"
+                norm_low = norm.lower()
+                if norm in ("/", "/*", "~", "~/*", ".", "..", "*", "$HOME", "${HOME}") or norm_low.startswith(("$home/", "${home}/")):
+                    return False, f"Destructive rm target blocked: {a}"
+                if norm_low.startswith(_RM_PROTECTED_PREFIXES):
+                    return False, f"Protected system path blocked in rm: {a}"
+        if prog in ("chmod", "chown", "chgrp"):
+            for a in args:
+                al = (a.rstrip("/") or "/").lower()
+                if al in ("/", "/*", "~", "$home", "${home}") or al.startswith(("/etc", "/usr", "/bin", "/sbin", "/system", "/library")):
+                    return False, f"Protected system path blocked in {prog}: {a}"
+        if prog == "curl":
+            # Only allow local/read-only curl in API labs; reject output-to-script or upload/exfil of local files
+            for a in args:
+                if a.startswith("@") or "=@" in a or "file://" in a.lower():
+                    return False, "Uploading local files via curl is blocked"
+    return True, ""
+
+
 def validate_external_url(raw_url: str, server_port: int = 8765) -> tuple[bool, str]:
     """Validate URL before calling macOS `open` (prevents custom scheme exploits, SSRF/self-CSRF, CRLF)."""
     u = (raw_url or "").strip()

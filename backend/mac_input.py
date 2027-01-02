@@ -10,6 +10,7 @@ import time
 from typing import Any
 
 from backend.security import escape_applescript_str
+from backend.security import validate_ui_terminal_command
 from backend.telemetry import _active_app, get_target_external_app, is_self_app
 
 _IS_MAC = sys.platform == "darwin"
@@ -457,6 +458,127 @@ class MacInputController:
             "ok": True,
             "copied": True,
             "pasted": True,
+            "target_app": chosen_app or _active_app(),
+        }
+
+    def type_text_raw(self, line: str) -> None:
+        """Type a single line directly without auto-indent clearing (safe for xterm.js/bash/git)."""
+        clean = (line or "").replace("\r", "").replace("\n", "")
+        for ch in clean:
+            if ch == "\t":
+                self.key_combo(48, 0)
+                time.sleep(0.008)
+            else:
+                self._emit_unicode_char(ch)
+                time.sleep(0.0028)
+
+    def press_enter(
+        self,
+        target_app: str | None = None,
+        click_point: tuple[float, float] | None = None,
+    ) -> dict[str, Any]:
+        """Press Return/Enter inside target_app (optionally clicking focus point first)."""
+        front = _active_app()
+        chosen_app = target_app or (front if not is_self_app(front) else get_target_external_app())
+        if is_self_app(front) and chosen_app and not is_self_app(chosen_app):
+            self.activate_app(chosen_app)
+            time.sleep(0.12)
+        if not self.is_trusted():
+            return {"ok": False, "needs_ax": True, "error": "Accessibility permission required to press Enter."}
+        if click_point is not None:
+            self.click_abs(click_point[0], click_point[1])
+            time.sleep(0.08)
+        self.key_combo(36, 0)
+        time.sleep(0.12)
+        return {"ok": True, "target_app": chosen_app or _active_app()}
+
+    def execute_terminal_commands(
+        self,
+        commands: list[str],
+        target_app: str | None = None,
+        click_point: tuple[float, float] | None = None,
+        delay_between: float = 0.42,
+        clear_line: bool = True,
+        use_type: bool = True,
+    ) -> dict[str, Any]:
+        """Execute shell/git commands one-by-one inside a live terminal, pressing Enter after every command."""
+        clean_cmds = [str(c).strip() for c in (commands or []) if str(c).strip()]
+        if not clean_cmds:
+            return {"ok": False, "executed_commands": [], "blocked_commands": [], "error": "No commands to execute"}
+
+        blocked: list[dict[str, str]] = []
+        safe_cmds: list[str] = []
+        for cmd in clean_cmds:
+            ok_cmd, reason = validate_ui_terminal_command(cmd)
+            if not ok_cmd:
+                blocked.append({"command": cmd, "reason": reason})
+            else:
+                safe_cmds.append(cmd)
+        if blocked:
+            return {
+                "ok": False,
+                "executed_count": 0,
+                "executed_commands": [],
+                "blocked_commands": blocked,
+                "error": f"Blocked unsafe terminal command: {blocked[0]['reason']}",
+            }
+
+        front = _active_app()
+        chosen_app = target_app or (front if not is_self_app(front) else get_target_external_app())
+        was_self = is_self_app(front)
+        if was_self and chosen_app and not is_self_app(chosen_app):
+            self.activate_app(chosen_app)
+            time.sleep(0.16)
+
+        if not self.is_trusted():
+            return {
+                "ok": False,
+                "needs_ax": True,
+                "executed_count": 0,
+                "executed_commands": [],
+                "blocked_commands": [],
+                "target_app": chosen_app or front,
+                "error": "Accessibility permission required to execute commands in terminal.",
+            }
+
+        if click_point is not None:
+            self.click_abs(click_point[0], click_point[1])
+            time.sleep(0.12)
+            if was_self:
+                # Extra click ensures xterm.js canvas receives focus right after app activation
+                self.click_abs(click_point[0], click_point[1])
+                time.sleep(0.10)
+
+        if clear_line:
+            # Ctrl+U clears any partial typed text on a shell prompt (never Cmd+A + Backspace!)
+            self.key_combo(32, kCGEventFlagMaskControl)
+            time.sleep(0.06)
+
+        executed: list[str] = []
+        for cmd in safe_cmds:
+            if use_type or len(cmd) <= 180:
+                self.type_text_raw(cmd)
+            else:
+                try:
+                    subprocess.run(["pbcopy"], input=cmd.encode("utf-8"), check=True, timeout=3)
+                    self.key_combo(9, kCGEventFlagMaskCommand)
+                except Exception:
+                    self.type_text_raw(cmd)
+            time.sleep(0.06)
+            # Always press Return (keycode 36) after every single command!
+            self.key_combo(36, 0)
+            executed.append(cmd)
+            slow_cmd = any(
+                cmd.startswith(p)
+                for p in ("git clone", "git pull", "git fetch", "npm ", "find ", "tar ", "python", "node ", "curl ")
+            )
+            time.sleep(max(delay_between, 0.85 if slow_cmd else delay_between))
+
+        return {
+            "ok": True,
+            "executed_count": len(executed),
+            "executed_commands": executed,
+            "blocked_commands": [],
             "target_app": chosen_app or _active_app(),
         }
 
